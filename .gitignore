@@ -1,0 +1,24 @@
+# Lo que sale de compilar (se vuelve a generar con make / build.sh)
+build/
+*.elf
+*.rpx
+*.wuhb
+*.exe
+!versiones/*.wuhb
+__pycache__/
+
+# Videos de prueba y capturas de xCloud (grandes; se rehacen con xcloud_restest.py --h264 o ffmpeg)
+videos/
+tools/xcloud_*_1280x720.png
+
+# Fuentes descargadas de mbedTLS y curl, y su carpeta de compilacion (build_wiiu.sh las vuelve a bajar y compilar).
+# Las librerias ya compiladas (libs/wiiu y libs/pc) si se guardan: con ellas compila GreenU sin rehacerlas.
+wiiu/libs/src/
+wiiu/libs/src-pc/
+wiiu/libs/build-curl/
+wiiu/libs/*.log
+
+# Datos privados, por si alguna vez se copian aqui (la sesion de Microsoft y el registro con la IP)
+cuenta.json
+xcloud_token.json
+*.log
