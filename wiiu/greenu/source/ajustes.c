@@ -1,6 +1,7 @@
 #include "ajustes.h"
 
 #include "idioma.h"
+#include "red.h"
 
 #include <whb/log.h>
 
@@ -12,6 +13,7 @@
 #define ARCHIVO CARPETA "/ajustes.txt"
 
 static int sIdioma = -1;
+static int sRegion = RED_REGION_AUTOMATICA;
 
 void ajustes_cargar(void)
 {
@@ -30,10 +32,14 @@ void ajustes_cargar(void)
       v[strcspn(v, " \t\r\n")] = 0;
       if (strcmp(l, "idioma") == 0) {
          sIdioma = idioma_de_clave(v);
+      } else if (strcmp(l, "region") == 0) {
+         int r = red_region_de_clave(v);
+         sRegion = r >= 0 ? r : RED_REGION_AUTOMATICA;
       }
    }
    fclose(f);
-   WHBLogPrintf("ajustes: idioma %s", sIdioma >= 0 ? idioma_clave(sIdioma) : "(el de la consola)");
+   WHBLogPrintf("ajustes: idioma %s, region %s", sIdioma >= 0 ? idioma_clave(sIdioma) : "(el de la consola)",
+                red_region_clave(sRegion));
 }
 
 int ajustes_idioma(void)
@@ -52,6 +58,9 @@ static int guardar(void)
    if (sIdioma >= 0) {
       fprintf(f, "idioma=%s\n", idioma_clave(sIdioma));
    }
+   if (sRegion != RED_REGION_AUTOMATICA) {
+      fprintf(f, "region=%s\n", red_region_clave(sRegion));
+   }
    if (fclose(f) != 0) {
       WHBLogPrint("ajustes: no se pudo terminar de escribir ajustes.txt");
       return -1;
@@ -62,5 +71,16 @@ static int guardar(void)
 int ajustes_poner_idioma(int i)
 {
    sIdioma = i >= 0 && i < NUM_IDIOMAS ? i : IDIOMA_ES;
+   return guardar();
+}
+
+int ajustes_region(void)
+{
+   return sRegion;
+}
+
+int ajustes_poner_region(int r)
+{
+   sRegion = r >= 0 && r < RED_REGIONES ? r : RED_REGION_AUTOMATICA;
    return guardar();
 }

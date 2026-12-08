@@ -2,6 +2,7 @@
 
 #include "idioma.h"
 #include "json.h"
+#include "plat_wiiu.h"
 #include "red.h"
 #include "stream.h"
 
@@ -110,6 +111,33 @@ static void poner_error(const char *error, const char *detalle)
    sInfo.version++;
    OSUnlockMutex(&sMutex);
    WHBLogPrintf("xcloud ERROR: %s | %s", error, detalle ? detalle : "");
+}
+
+// Si el portal no dejo entrar (el error ya esta en pantalla), le agrega al detalle como elegir otra region: es lo
+// que pasa en los paises donde Xbox Cloud Gaming no esta. Con una region ya elegida, que pruebe otra. soloHttp4xx:
+// solo si el portal contesto que no (4xx); si no hubo respuesta, la region no tiene que ver.
+static void pista_region(int soloHttp4xx)
+{
+   const char *pista = T(red_region() == RED_REGION_AUTOMATICA
+                            ? "Si vives en un país donde Xbox Cloud Gaming no está disponible, elige una región en "
+                              "+ Opciones."
+                            : "Prueba otra región en + Opciones (o Automática).");
+   OSLockMutex(&sMutex);
+   if (sInfo.estado == XC_ERROR && (!soloHttp4xx || strncmp(sInfo.detalle, "HTTP 4", 6) == 0)) {
+      size_t n = sizeof(sInfo.detalle), lp = strlen(pista), l = strlen(sInfo.detalle);
+      if (l + 1 + lp >= n) {
+         // no cabe: se recorta el detalle tecnico (sin partir una letra de UTF-8)
+         l = n > lp + 6 ? n - lp - 6 : 0;
+         while (l > 0 && ((unsigned char)sInfo.detalle[l] & 0xC0) == 0x80) {
+            l--;
+         }
+         memcpy(sInfo.detalle + l, "...", 4);
+         l += 3;
+      }
+      snprintf(sInfo.detalle + l, n - l, "%s%s", l ? " " : "", pista);
+      sInfo.version++;
+   }
+   OSUnlockMutex(&sMutex);
 }
 
 static void poner_codigo(const char *codigo, const char *pagina, uint64_t venceMs)
@@ -612,6 +640,7 @@ static int xbox_y_portal(const char *acceso)
    ok = pedir_json("Xbox Cloud Gaming no dejó entrar", "POST", URL_GSSV, cuerpo, T_JSON, cabG, &g);
    free(cuerpo);
    if (ok != 0) {
+      pista_region(1);
       return -1;
    }
    const char *gs = json_texto(g, "gsToken");
@@ -629,6 +658,7 @@ static int xbox_y_portal(const char *acceso)
       poner_error("Xbox Cloud Gaming no dejó entrar",
                   !gs ? "La respuesta no trae gsToken"
                       : "Ninguna región por defecto: ¿Xbox Cloud Gaming no está disponible en tu país?");
+      pista_region(0);
       json_liberar(g);
       return -1;
    }
@@ -1386,10 +1416,10 @@ void xc_volver(void)
    OSUnlockMutex(&sMutex);
 }
 
-void xc_terminar(void)
+int xc_terminar(void)
 {
    if (!sHilo) {
-      return;
+      return 0;
    }
    // si se esta jugando, que alcance a cerrar la sesion en la nube (DELETE) antes de cortar la red
    if (sEnJuego || sPedido == PEDIDO_JUGAR) {
@@ -1400,8 +1430,10 @@ void xc_terminar(void)
    }
    sSalir = 1;
    red_cancelar();
-   int r = 0;
-   OSJoinThread(sHilo, &r);
+   if (plat_wiiu_esperar_hilo(sHilo, 5000) != 0) {
+      WHBLogPrint("xcloud: el hilo de red no termino en 5 s");
+      return -1; // sigue corriendo: no se libera nada
+   }
    free(sHilo);
    free(sPila);
    sHilo = NULL;
@@ -1409,4 +1441,5 @@ void xc_terminar(void)
    free(sRefresh);
    free(sGsToken);
    sRefresh = sGsToken = NULL;
+   return 0;
 }

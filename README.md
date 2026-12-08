@@ -1,12 +1,13 @@
 # GreenU
 
 Xbox Cloud Gaming on the Wii U. GreenU is a homebrew app for [Aroma](https://aroma.foryour.cafe) that plays
-your Xbox cloud games on the TV and the Wii U GamePad at the same time, with the GamePad as an Xbox controller.
+your Xbox cloud games on the TV and the Wii U GamePad at the same time, with the GamePad or a Wii U Pro Controller as an Xbox controller.
 
 *Español: [LEEME.md](LEEME.md)*
 
 - 720p at 60 fps, decoded by the console's own H.264 decoder
 - Sound and rumble
+- Wii U Pro Controllers (up to 4) work like the GamePad, rumble included
 - Your games as a grid of box covers, a search with an on-screen keyboard, touch screen support
 - English, Español, Português and Français (it starts in the console's language)
 - Sign in with a code on your phone or computer: no password typed on the console
@@ -26,7 +27,7 @@ your Xbox cloud games on the TV and the Wii U GamePad at the same time, with the
 
 ## Controls
 
-In the game list:
+In the game list (GamePad or Pro Controller, same buttons):
 
 | Button | Does |
 | --- | --- |
@@ -34,11 +35,11 @@ In the game list:
 | A | play |
 | Y | search |
 | B | clear the search |
-| + | Options: language, refresh the list, sign out |
+| + | Options: language, region, refresh the list, sign out |
 
-While playing, the GamePad is an Xbox controller by position: the bottom button (Wii U B) is Xbox A, the right one
+While playing, the GamePad (and any Pro Controller) is an Xbox controller by position: the bottom button (Wii U B) is Xbox A, the right one
 (A) is B, the left one (Y) is X and the top one (X) is Y; L/R are LB/RB, ZL/ZR the triggers, + is Menu and − is
-View. **Hold − and + to leave the game.** Touch the screen to show the connection's numbers.
+View. **Hold − and + to leave the game.** Touch the GamePad screen to show the connection's numbers.
 
 ## Good to know
 
@@ -46,9 +47,13 @@ View. **Hold − and + to leave the game.** Touch the screen to show the connect
 - The Wii U only has 2.4 GHz Wi-Fi. If the picture stutters, a less busy network (or a USB network adapter
   the Wii U supports) helps.
 - Microsoft may make you wait for a free cloud console, and free-to-play games may show an ad first.
+- Living in a country without Xbox Cloud Gaming? **Options > Region** makes Xbox see your connection as coming
+  from the United States, Brazil, Japan, South Korea or Poland (the same trick green-nx and Better xCloud use).
+  Pick the closest one: the game runs on a server in that region, so a far one adds lag. Use it at your own risk.
 - GreenU keeps its files in `SD:/wiiu/greenu/`: `cuenta.json` is your signed-in session (**keep it private**: it
-  lets whoever has it use your account; Options > Sign out deletes it), `ajustes.txt` the language, and
-  `caratulas/` the covers.
+  lets whoever has it use your account; Options > Sign out deletes it), `ajustes.txt` the language and region,
+  `caratulas/` the covers, and `salida.txt` the steps of the last time the app closed (if the console ever
+  hangs when closing GreenU, that file shows where).
 
 ## Build
 

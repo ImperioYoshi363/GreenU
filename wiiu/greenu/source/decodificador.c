@@ -59,8 +59,28 @@ static void on_output(H264DecodeOutput *out)
    sOutCount++;
 }
 
+static void liberar(void)
+{
+   free(sMem);
+   sMem = NULL;
+   for (int i = 0; i < NUM_FRAMES; i++) {
+      free(sFrames[i]);
+      sFrames[i] = NULL;
+   }
+   free(sBits);
+   sBits = NULL;
+   sHaveOut = 0;
+}
+
 int dec_open(char *info, int infoLen)
 {
+   if (sMem) {
+      snprintf(info, infoLen, "decodificador: ya estaba abierto");
+      return 0;
+   }
+   sHaveOut = 0;
+   sNextFrame = 0;
+   sOutCount = 0;
    uint32_t need = 0;
    H264Error e = H264DECMemoryRequirement(100, 42, 1920, 1088, &need);
    if (e != H264_ERROR_OK || need == 0) {
@@ -73,8 +93,13 @@ int dec_open(char *info, int infoLen)
    for (int i = 0; i < NUM_FRAMES; i++) {
       sFrames[i] = memalign(0x1000, FRAME_BYTES);
    }
-   if (!sMem || !sBits || !sFrames[NUM_FRAMES - 1]) {
+   int memoria = sMem && sBits;
+   for (int i = 0; i < NUM_FRAMES; i++) {
+      memoria = memoria && sFrames[i];
+   }
+   if (!memoria) {
       snprintf(info, infoLen, "sin memoria (%u KB)", (unsigned)(sMemSize / 1024));
+      liberar();
       return -1;
    }
 
@@ -94,15 +119,24 @@ int dec_open(char *info, int infoLen)
    if (e == H264_ERROR_OK) {
       e = H264DECSetParam_OUTPUT_PER_FRAME(sMem, 1);
    }
+   int abierto = 0;
    if (e == H264_ERROR_OK) {
       e = H264DECOpen(sMem);
+      abierto = e == H264_ERROR_OK;
    }
    if (e == H264_ERROR_OK) {
       e = H264DECBegin(sMem);
    }
    snprintf(info, infoLen, "decodificador: %u KB, seg=0x%X/0x%X, abrir=0x%X", (unsigned)(sMemSize / 1024),
             (unsigned)seg, (unsigned)segFrames, (unsigned)e);
-   return e == H264_ERROR_OK ? 0 : -1;
+   if (e != H264_ERROR_OK) {
+      if (abierto) {
+         H264DECClose(sMem);
+      }
+      liberar();
+      return -1;
+   }
+   return 0;
 }
 
 int32_t dec_decode(const uint8_t *au, uint32_t len, double timestamp, uint64_t *ticks)
@@ -144,12 +178,9 @@ uint32_t dec_output_count(void)
    return sOutCount;
 }
 
-void dec_restart(void)
+int dec_abierto(void)
 {
-   H264DECFlush(sMem);
-   H264DECEnd(sMem);
-   H264DECBegin(sMem);
-   sHaveOut = 0;
+   return sMem != NULL;
 }
 
 void dec_close(void)
@@ -158,13 +189,6 @@ void dec_close(void)
       H264DECFlush(sMem);
       H264DECEnd(sMem);
       H264DECClose(sMem);
-      free(sMem);
-      sMem = NULL;
    }
-   for (int i = 0; i < NUM_FRAMES; i++) {
-      free(sFrames[i]);
-      sFrames[i] = NULL;
-   }
-   free(sBits);
-   sBits = NULL;
+   liberar();
 }

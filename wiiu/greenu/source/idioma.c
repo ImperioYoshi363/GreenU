@@ -98,6 +98,35 @@ static const struct
     {"The game names are loaded again in the new language.",
      "Os nomes dos jogos são carregados de novo no novo idioma.",
      "Les noms des jeux sont rechargés dans la nouvelle langue."}},
+   // ---- main.c / red.c: region (para paises donde Xbox Cloud Gaming no esta)
+   {"Región", {"Region", "Região", "Région"}},
+   {"Región: %s (vía %s)", {"Region: %s (via %s)", "Região: %s (via %s)", "Région : %s (via %s)"}},
+   {"Automática", {"Automatic", "Automática", "Automatique"}},
+   {"Estados Unidos", {"United States", "Estados Unidos", "États-Unis"}},
+   {"Brasil", {"Brazil", "Brasil", "Brésil"}},
+   {"Japón", {"Japan", "Japão", "Japon"}},
+   {"Corea del Sur", {"South Korea", "Coreia do Sul", "Corée du Sud"}},
+   {"Polonia", {"Poland", "Polônia", "Pologne"}},
+   {"Para jugar desde un país donde Xbox Cloud Gaming no está disponible: Xbox verá tu conexión como si fuera de "
+    "ese país. Úsala bajo tu propio riesgo.",
+    {"To play from a country where Xbox Cloud Gaming is not available: Xbox will see your connection as if it were "
+     "from that country. Use it at your own risk.",
+     "Para jogar de um país onde o Xbox Cloud Gaming não está disponível: o Xbox verá sua conexão como se fosse "
+     "desse país. Use por sua conta e risco.",
+     "Pour jouer depuis un pays où Xbox Cloud Gaming n'est pas disponible : Xbox verra ta connexion comme si elle "
+     "venait de ce pays. À tes risques et périls."}},
+   {"Conectando con la región elegida...",
+    {"Connecting to the chosen region...", "Conectando à região escolhida...", "Connexion à la région choisie..."}},
+   {"A: reintentar     X: cerrar sesión     +: opciones",
+    {"A: retry     X: sign out     +: options", "A: tentar de novo     X: sair da conta     +: opções",
+     "A : réessayer     X : se déconnecter     + : options"}},
+   {"Si vives en un país donde Xbox Cloud Gaming no está disponible, elige una región en + Opciones.",
+    {"If you live in a country where Xbox Cloud Gaming is not available, choose a region in + Options.",
+     "Se você mora em um país onde o Xbox Cloud Gaming não está disponível, escolha uma região em + Opções.",
+     "Si tu vis dans un pays où Xbox Cloud Gaming n'est pas disponible, choisis une région dans + Options."}},
+   {"Prueba otra región en + Opciones (o Automática).",
+    {"Try another region in + Options (or Automatic).", "Tente outra região em + Opções (ou Automática).",
+     "Essaie une autre région dans + Options (ou Automatique)."}},
 
    // ---- xcloud.c
    {"Sin respuesta del servidor: %s",

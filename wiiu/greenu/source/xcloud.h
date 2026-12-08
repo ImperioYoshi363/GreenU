@@ -58,7 +58,8 @@ void xc_jugar(int indice);
 void xc_dejar(void);
 // En XC_FIN_JUEGO: volver a la lista.
 void xc_volver(void);
-// Detiene el hilo (para salir de la app).
-void xc_terminar(void);
+// Detiene el hilo (para salir de la app): espera hasta 3 s a que se cierre la partida en la nube y hasta 5 s al
+// hilo. -1 si el hilo no termino.
+int xc_terminar(void);
 
 uint64_t xc_ahora_ms(void);

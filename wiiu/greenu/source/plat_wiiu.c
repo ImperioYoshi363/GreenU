@@ -20,9 +20,13 @@
 #include <unistd.h>
 
 #define MEMORIA_RED (3 * 1024 * 1024) // lo maximo que acepta somemopt
-#define PILA_MEMORIA (16 * 1024)
+// La pila de red usa este hilo hasta que se apaga (tambien al cerrar la app): con la pila de 4 MB que le da
+// moonlight-wiiu. Hasta GreenU 1.0 eran 16 KB, sospechosos de que la consola se quedara cargando al cerrar.
+#define PILA_MEMORIA (4 * 1024 * 1024)
 
 static volatile int sMemoriaRed; // 0 = sin pedir, 1 = pedida, -1 = fallo
+static void *sBufRed;
+static int sEsperaRed = 1;       // lo que devolvio SOMEMOPT_REQUEST_WAIT_FOR_INIT (1 = no se espero)
 
 // ---------------------------------------------------------------- memoria de recepcion (somemopt)
 
@@ -30,15 +34,10 @@ static int hilo_memoria(int argc, void *argv)
 {
    (void)argc;
    (void)argv;
-   void *buf = memalign(0x40, MEMORIA_RED);
-   if (!buf) {
-      sMemoriaRed = -1;
-      return -1;
-   }
    // No regresa hasta que la pila de red se apaga (al salir de la app). El bufer no se libera: es de la pila.
-   if (somemopt(SOMEMOPT_REQUEST_INIT, buf, MEMORIA_RED, SOMEMOPT_FLAGS_BIG_BUFFERS) < 0) {
+   if (somemopt(SOMEMOPT_REQUEST_INIT, sBufRed, MEMORIA_RED, SOMEMOPT_FLAGS_BIG_BUFFERS) < 0) {
       sMemoriaRed = -1;
-      free(buf);
+      somemopt(SOMEMOPT_REQUEST_CANCEL_WAIT, NULL, 0, SOMEMOPT_FLAGS_NONE); // que el principal no se quede esperando
       return -1;
    }
    return 0;
@@ -47,18 +46,48 @@ static int hilo_memoria(int argc, void *argv)
 void plat_wiiu_memoria_red(void)
 {
    static OSThread hilo __attribute__((aligned(16)));
-   static uint8_t pila[PILA_MEMORIA] __attribute__((aligned(16)));
    if (sMemoriaRed) {
       return;
    }
    sMemoriaRed = 1;
-   if (!OSCreateThread(&hilo, hilo_memoria, 0, NULL, pila + PILA_MEMORIA, PILA_MEMORIA, 15,
-                       OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED)) {
+   sBufRed = memalign(0x40, MEMORIA_RED);
+   uint8_t *pila = memalign(16, PILA_MEMORIA);
+   if (!sBufRed || !pila
+       || !OSCreateThread(&hilo, hilo_memoria, 0, NULL, pila + PILA_MEMORIA, PILA_MEMORIA, 15,
+                          OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED)) {
+      free(sBufRed);
+      free(pila);
+      sBufRed = NULL;
       sMemoriaRed = -1;
       return;
    }
    OSSetThreadName(&hilo, "GreenU somemopt");
    OSResumeThread(&hilo);
+   // Como moonlight-wiiu: ningun socket antes de que la pila de red tenga la memoria.
+   if (sMemoriaRed == 1) {
+      sEsperaRed = somemopt(SOMEMOPT_REQUEST_WAIT_FOR_INIT, NULL, 0, SOMEMOPT_FLAGS_NONE);
+   }
+}
+
+const char *plat_wiiu_memoria_red_estado(void)
+{
+   static char s[64];
+   snprintf(s, sizeof(s), "%s (espera %d)", sMemoriaRed == 1 ? "lista" : sMemoriaRed < 0 ? "fallo" : "sin pedir",
+            sEsperaRed);
+   return s;
+}
+
+int plat_wiiu_esperar_hilo(OSThread *hilo, uint32_t ms)
+{
+   for (uint32_t t = 0; !OSIsThreadTerminated(hilo); t += 10) {
+      if (t >= ms) {
+         return -1; // sigue corriendo: no se toca (ni su pila)
+      }
+      OSSleepTicks(OSMillisecondsToTicks(10));
+   }
+   int r = 0;
+   OSJoinThread(hilo, &r);
+   return 0;
 }
 
 // ---------------------------------------------------------------- reloj y registro

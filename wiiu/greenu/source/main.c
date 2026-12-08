@@ -1,10 +1,12 @@
 // GreenU: Xbox Cloud Gaming en la Wii U.
 // Inicio de sesion con codigo (microsoft.com/link), lista de juegos de la cuenta con sus caratulas (caratulas.c),
 // buscador con teclado en pantalla, opciones (idioma) y la partida: video por WebRTC propio (rtc/, stream.c),
-// decodificador H.264 de la consola y GX2, sonido (audio.c) y el GamePad como mando de Xbox, con vibracion.
+// decodificador H.264 de la consola y GX2, sonido (audio.c) y el GamePad y los controles Pro como mando de Xbox,
+// con vibracion.
 //
 // Pantallas en TV y GamePad; el registro va por UDP (tools/udp_log.py en la PC). En SD:/wiiu/greenu/ se guardan la
-// sesion (cuenta.json), los ajustes (ajustes.txt) y las caratulas (caratulas/).
+// sesion (cuenta.json), los ajustes (ajustes.txt), las caratulas (caratulas/) y los pasos del ultimo cierre de la
+// app (salida.txt).
 #include "ajustes.h"
 #include "caratulas.h"
 #include "decodificador.h"
@@ -19,14 +21,22 @@
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <coreinit/userconfig.h>
+#include <padscore/kpad.h>
+#include <padscore/wpad.h>
+#include <proc_ui/procui.h>
 #include <sndcore2/core.h>
 #include <vpad/input.h>
 #include <whb/log.h>
 #include <whb/log_udp.h>
 #include <whb/proc.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+
+#define VERSION "1.1"
+#define ARCHIVO_SALIDA "fs:/vol/external01/wiiu/greenu/salida.txt"
 
 #define FONDO    0x0F1417
 #define PANEL    0x1A2227
@@ -60,10 +70,14 @@
 enum
 {
    OPC_IDIOMA,
+   OPC_REGION,
    OPC_ACTUALIZAR,
    OPC_CERRAR,
    NUM_OPCIONES
 };
+#define OPC_Y    236.0f // primera fila del panel de opciones
+#define OPC_PASO 64.0f
+#define OPC_ALTO 56.0f
 
 typedef struct
 {
@@ -82,6 +96,7 @@ typedef struct
    int opciones;
    int opcion;
    int idiomaCambio;
+   int regionCambio;
    uint64_t cerrarHasta; // dos veces para cerrar sesion
    // general
    char aviso[160];
@@ -96,7 +111,8 @@ typedef struct
 
 typedef struct
 {
-   int ok;              // el decodificador abrio
+   int ok;              // el decodificador abrio en la prueba al empezar la app
+   int reiniciar;       // empezo una partida: abrir el decodificador en cuanto la app este al frente
    const FrameNV12 *cuadro; // ultimo cuadro decodificado (NULL = todavia ninguno)
    double ts;
    uint32_t decodificados, errores;
@@ -120,7 +136,7 @@ static Video sVideo;
 
 static void decodificar(void)
 {
-   if (!sVideo.ok) {
+   if (!dec_abierto()) {
       StCuadro c;
       while (stream_tomar_cuadro(&c)) {
          stream_soltar_cuadro();
@@ -173,10 +189,28 @@ static void decodificar(void)
    }
 }
 
+// El decodificador solo esta abierto durante la partida: se abre al empezar cada una (nada de la anterior) y se
+// cierra al terminar. Las dos cosas solo con la app al frente (ver dec_close).
+static void avisar(const char *msg, uint32_t ms);
+
+static void video_cerrar(void)
+{
+   if (dec_abierto()) {
+      dec_close();
+      WHBLogPrint("video: decodificador cerrado");
+   }
+   sVideo.cuadro = NULL;
+}
+
 static void video_reiniciar(void)
 {
+   video_cerrar();
    if (sVideo.ok) {
-      dec_restart();
+      char info[160];
+      if (dec_open(info, sizeof(info)) != 0) {
+         WHBLogPrintf("video: %s", info);
+         avisar(T("El decodificador de video de la consola no abrió (ver el registro)"), 4000);
+      }
    }
    sVideo.cuadro = NULL;
    sVideo.ts = 0.0;
@@ -443,8 +477,12 @@ static void encabezado(void)
       texto_derecha(1232, 16, 26, BLANCO, sInfo.gamertag);
    }
    if (sInfo.region[0]) {
-      char r[80];
-      snprintf(r, sizeof(r), T("Región: %s"), sInfo.region);
+      char r[128];
+      if (red_region() != RED_REGION_AUTOMATICA) {
+         snprintf(r, sizeof(r), T("Región: %s (vía %s)"), sInfo.region, T(red_region_nombre(red_region())));
+      } else {
+         snprintf(r, sizeof(r), T("Región: %s"), sInfo.region);
+      }
       texto_derecha(1232, 52, 18, GRIS, r);
    }
 }
@@ -620,32 +658,46 @@ static void pantalla_teclado(void)
 static void pantalla_opciones(void)
 {
    gpu_rect(0, 91, GPU_ANCHO, 573, 0x000000, 0.6f);
-   gpu_rect(290, 150, 700, 330, PANEL, 1.0f);
+   gpu_rect(290, 150, 700, 430, PANEL, 1.0f);
    gpu_rect(290, 150, 700, 4, VERDE, 1.0f);
    texto(320, 172, 34, BLANCO, T("Opciones"));
+   texto_derecha(966, 184, 22, GRIS, "GreenU " VERSION);
    for (int i = 0; i < NUM_OPCIONES; i++) {
-      float y = 240.0f + (float)i * 70.0f;
+      float y = OPC_Y + (float)i * OPC_PASO;
       int elegida = i == sUi.opcion;
       if (elegida) {
-         gpu_rect(310, y, 660, 58, PANEL2, 1.0f);
-         gpu_rect(310, y, 6, 58, VERDE, 1.0f);
+         gpu_rect(310, y, 660, OPC_ALTO, PANEL2, 1.0f);
+         gpu_rect(310, y, 6, OPC_ALTO, VERDE, 1.0f);
       }
       uint32_t color = elegida ? BLANCO : CLARO;
       switch (i) {
       case OPC_IDIOMA: {
-         texto(336, y + 13, 26, color, T("Idioma"));
+         texto(336, y + 12, 26, color, T("Idioma"));
          char l[64];
          snprintf(l, sizeof(l), "<   %s   >", idioma_nombre(idioma_actual()));
-         texto_derecha(950, y + 13, 26, elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 12, 26, elegida ? VERDE : GRIS, l);
+         break;
+      }
+      case OPC_REGION: {
+         texto(336, y + 12, 26, color, T("Región"));
+         char l[80];
+         snprintf(l, sizeof(l), "<   %s   >", T(red_region_nombre(red_region())));
+         int otra = red_region() != RED_REGION_AUTOMATICA;
+         texto_derecha(950, y + 12, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_ACTUALIZAR:
-         texto(336, y + 13, 26, color, T("Actualizar la lista de juegos"));
+         texto(336, y + 12, 26, color, T("Actualizar la lista de juegos"));
          break;
       case OPC_CERRAR:
-         texto(336, y + 13, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
+         texto(336, y + 12, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
          break;
       }
+   }
+   if (sUi.opcion == OPC_REGION) {
+      texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
+                    T("Para jugar desde un país donde Xbox Cloud Gaming no está disponible: Xbox verá tu conexión "
+                      "como si fuera de ese país. Úsala bajo tu propio riesgo."));
    }
 }
 
@@ -746,7 +798,12 @@ static void dibujar(void)
       break;
    case XC_ERROR:
       pantalla_error();
-      pie(T("A: reintentar     X: cerrar sesión"));
+      if (sUi.opciones) {
+         pantalla_opciones();
+         pie(T("A: elegir     B: volver"));
+      } else {
+         pie(T("A: reintentar     X: cerrar sesión     +: opciones"));
+      }
       break;
    case XC_PREPARANDO:
       pantalla_preparando();
@@ -805,6 +862,137 @@ static void mando_xbox(const VPADStatus *st, XpMando *m)
    m->rx = eje(st->rightStick.x);
    m->ry = eje(st->rightStick.y);
 }
+
+// ---------------------------------------------------------------- controles Pro
+
+// Los controles Pro de Wii U (hasta 4) hacen lo mismo que el GamePad: sus botones se juntan con los del GamePad
+// (tienen los mismos nombres y lugares) y cuenta la palanca que mas se mueva. La pantalla tactil es solo del GamePad.
+#define MANDOS_PRO 4
+
+static struct
+{
+   int conectado;
+   uint32_t hold;      // botones (WPAD_PRO_*)
+   KPADVec2D izq, der; // palancas, de -1 a 1
+   int motor;          // el motor esta prendido
+} sPro[MANDOS_PRO];
+
+static const struct
+{
+   uint32_t pro, vpad;
+} PRO_A_VPAD[] = {
+   {WPAD_PRO_BUTTON_A, VPAD_BUTTON_A},         {WPAD_PRO_BUTTON_B, VPAD_BUTTON_B},
+   {WPAD_PRO_BUTTON_X, VPAD_BUTTON_X},         {WPAD_PRO_BUTTON_Y, VPAD_BUTTON_Y},
+   {WPAD_PRO_BUTTON_UP, VPAD_BUTTON_UP},       {WPAD_PRO_BUTTON_DOWN, VPAD_BUTTON_DOWN},
+   {WPAD_PRO_BUTTON_LEFT, VPAD_BUTTON_LEFT},   {WPAD_PRO_BUTTON_RIGHT, VPAD_BUTTON_RIGHT},
+   {WPAD_PRO_TRIGGER_L, VPAD_BUTTON_L},        {WPAD_PRO_TRIGGER_R, VPAD_BUTTON_R},
+   {WPAD_PRO_TRIGGER_ZL, VPAD_BUTTON_ZL},      {WPAD_PRO_TRIGGER_ZR, VPAD_BUTTON_ZR},
+   {WPAD_PRO_BUTTON_PLUS, VPAD_BUTTON_PLUS},   {WPAD_PRO_BUTTON_MINUS, VPAD_BUTTON_MINUS},
+   {WPAD_PRO_BUTTON_STICK_L, VPAD_BUTTON_STICK_L}, {WPAD_PRO_BUTTON_STICK_R, VPAD_BUTTON_STICK_R},
+};
+
+static void mandos_pro_leer(void)
+{
+   for (int c = 0; c < MANDOS_PRO; c++) {
+      WPADExtensionType tipo = 0;
+      WPADError e = WPADProbe((WPADChan)c, &tipo);
+      if (e == WPAD_ERROR_NOT_READY) {
+         continue; // ocupado: se queda lo de antes
+      }
+      if (e != WPAD_ERROR_NONE || tipo != WPAD_EXT_PRO_CONTROLLER) {
+         if (sPro[c].conectado) {
+            WHBLogPrintf("control Pro %d desconectado", c + 1);
+         }
+         memset(&sPro[c], 0, sizeof(sPro[c]));
+         continue;
+      }
+      if (!sPro[c].conectado) {
+         WHBLogPrintf("control Pro %d conectado", c + 1);
+         sPro[c].conectado = 1;
+      }
+      KPADStatus k;
+      KPADError err = KPAD_ERROR_OK;
+      if (KPADReadEx((KPADChan)c, &k, 1, &err) > 0 && err == KPAD_ERROR_OK
+          && k.extensionType == WPAD_EXT_PRO_CONTROLLER) {
+         sPro[c].hold = k.pro.hold;
+         sPro[c].izq = k.pro.leftStick;
+         sPro[c].der = k.pro.rightStick;
+      } // sin muestra nueva: se queda lo de antes
+   }
+}
+
+static float magnitud(float x, float y)
+{
+   return x * x + y * y;
+}
+
+// Junta los controles Pro con lo que se leyo del GamePad, como si fueran un solo control.
+static void juntar_pro(VPADStatus *st)
+{
+   static uint32_t antes; // botones de los controles Pro en el cuadro anterior (con los nombres del GamePad)
+   uint32_t hold = 0;
+   for (int c = 0; c < MANDOS_PRO; c++) {
+      if (!sPro[c].conectado) {
+         continue;
+      }
+      for (unsigned i = 0; i < sizeof(PRO_A_VPAD) / sizeof(PRO_A_VPAD[0]); i++) {
+         if (sPro[c].hold & PRO_A_VPAD[i].pro) {
+            hold |= PRO_A_VPAD[i].vpad;
+         }
+      }
+      const KPADVec2D *iz = &sPro[c].izq, *de = &sPro[c].der;
+      // la palanca izquierda tambien mueve por los menus, como la del GamePad
+      if (iz->y > 0.5f) {
+         hold |= VPAD_STICK_L_EMULATION_UP;
+      } else if (iz->y < -0.5f) {
+         hold |= VPAD_STICK_L_EMULATION_DOWN;
+      }
+      if (iz->x < -0.5f) {
+         hold |= VPAD_STICK_L_EMULATION_LEFT;
+      } else if (iz->x > 0.5f) {
+         hold |= VPAD_STICK_L_EMULATION_RIGHT;
+      }
+      if (magnitud(iz->x, iz->y) > magnitud(st->leftStick.x, st->leftStick.y)) {
+         st->leftStick.x = iz->x;
+         st->leftStick.y = iz->y;
+      }
+      if (magnitud(de->x, de->y) > magnitud(st->rightStick.x, st->rightStick.y)) {
+         st->rightStick.x = de->x;
+         st->rightStick.y = de->y;
+      }
+   }
+   st->hold |= hold;
+   st->trigger |= hold & ~antes;
+   st->release |= antes & ~hold;
+   antes = hold;
+}
+
+// El motor del control Pro solo prende o apaga: la fuerza se imita prendiendolo de 1 a 4 de cada 4 cuadros.
+static void vibrar_pro(int activo, float fuerza)
+{
+   static uint32_t cuadro;
+   cuadro++;
+   int encendidos = 1 + (int)(fuerza * 3.0f + 0.5f);
+   int prendido = activo && (int)(cuadro % 4) < encendidos;
+   for (int c = 0; c < MANDOS_PRO; c++) {
+      if (sPro[c].conectado && sPro[c].motor != prendido) {
+         WPADControlMotor((WPADChan)c, prendido);
+         sPro[c].motor = prendido;
+      }
+   }
+}
+
+static void mandos_pro_parar(void)
+{
+   for (int c = 0; c < MANDOS_PRO; c++) {
+      if (sPro[c].motor) {
+         WPADControlMotor((WPADChan)c, FALSE);
+         sPro[c].motor = 0;
+      }
+   }
+}
+
+// ---------------------------------------------------------------- botones
 
 static void botones_juego(const VPADStatus *st, uint64_t ahora)
 {
@@ -907,11 +1095,32 @@ static void cambiar_idioma(int d)
    WHBLogPrintf("idioma: %s", idioma_clave(i));
 }
 
+static void abrir_opciones(int opcion)
+{
+   sUi.opciones = 1;
+   sUi.opcion = opcion;
+   sUi.cerrarHasta = 0;
+}
+
+static void cambiar_region(int d)
+{
+   int r = (red_region() + d + RED_REGIONES) % RED_REGIONES;
+   red_poner_region(r);
+   ajustes_poner_region(r);
+   sUi.regionCambio = 1;
+   WHBLogPrintf("region: %s", red_region_clave(r));
+}
+
 static void cerrar_opciones(void)
 {
    sUi.opciones = 0;
    sUi.cerrarHasta = 0;
-   if (sUi.idiomaCambio) {
+   if (sUi.regionCambio) {
+      // otra region: hay que volver a entrar al portal (da otra region y otra lista)
+      sUi.regionCambio = sUi.idiomaCambio = 0;
+      avisar(T("Conectando con la región elegida..."), 4000);
+      xc_conectar();
+   } else if (sUi.idiomaCambio) {
       sUi.idiomaCambio = 0;
       avisar(T("Los nombres de los juegos se cargan otra vez en el nuevo idioma."), 4000);
       xc_conectar(); // vuelve a leer la lista con los nombres en el idioma nuevo
@@ -924,14 +1133,17 @@ static void elegir_opcion(uint64_t ahora)
    case OPC_IDIOMA:
       cambiar_idioma(1);
       break;
+   case OPC_REGION:
+      cambiar_region(1);
+      break;
    case OPC_ACTUALIZAR:
-      sUi.idiomaCambio = 0; // ya se va a leer la lista
+      sUi.idiomaCambio = sUi.regionCambio = 0; // ya se va a leer la lista
       cerrar_opciones();
       xc_conectar();
       break;
    case OPC_CERRAR:
       if (ahora < sUi.cerrarHasta) {
-         sUi.idiomaCambio = 0;
+         sUi.idiomaCambio = sUi.regionCambio = 0;
          cerrar_opciones();
          sUi.avisoHasta = 0;
          sUi.sel = sUi.fila = 0;
@@ -956,10 +1168,13 @@ static void botones_opciones(const VPADStatus *st, int d, uint64_t ahora, int to
    if (sUi.opcion == OPC_IDIOMA && (d & (DIR_IZQ | DIR_DER))) {
       cambiar_idioma((d & DIR_IZQ) ? -1 : 1);
    }
+   if (sUi.opcion == OPC_REGION && (d & (DIR_IZQ | DIR_DER))) {
+      cambiar_region((d & DIR_IZQ) ? -1 : 1);
+   }
    if (tocado) {
       for (int i = 0; i < NUM_OPCIONES; i++) {
-         float y = 240.0f + (float)i * 70.0f;
-         if (tx >= 310 && tx < 970 && ty >= y && ty < y + 58) {
+         float y = OPC_Y + (float)i * OPC_PASO;
+         if (tx >= 310 && tx < 970 && ty >= y && ty < y + OPC_ALTO) {
             sUi.opcion = i;
             elegir_opcion(ahora);
             return;
@@ -1059,19 +1274,28 @@ static void botones_lista(const VPADStatus *st, int d, uint64_t ahora, int tocad
       sUi.busqueda[0] = 0;
       filtrar();
    } else if (st->trigger & VPAD_BUTTON_PLUS) {
-      sUi.opciones = 1;
-      sUi.opcion = OPC_IDIOMA;
-      sUi.cerrarHasta = 0;
+      abrir_opciones(OPC_IDIOMA);
    }
 }
 
 static void botones(void)
 {
+   // Lo ultimo que llego del GamePad: si en este cuadro no hay muestra nueva se repite (sin pulsaciones nuevas), y
+   // si el GamePad no esta (apagado o lejos) queda en cero y se sigue con los controles Pro.
+   static VPADStatus gamepad;
    VPADStatus st;
    VPADReadError err = VPAD_READ_SUCCESS;
-   if (VPADRead(VPAD_CHAN_0, &st, 1, &err) <= 0 || err != VPAD_READ_SUCCESS) {
-      return;
+   if (VPADRead(VPAD_CHAN_0, &st, 1, &err) > 0 && err == VPAD_READ_SUCCESS) {
+      gamepad = st;
+   } else {
+      if (err != VPAD_READ_NO_SAMPLES) {
+         memset(&gamepad, 0, sizeof(gamepad));
+      }
+      st = gamepad;
+      st.trigger = st.release = 0;
    }
+   mandos_pro_leer();
+   juntar_pro(&st);
    uint64_t ahora = xc_ahora_ms();
    if (sInfo.estado == XC_JUGANDO) {
       botones_juego(&st, ahora);
@@ -1102,7 +1326,12 @@ static void botones(void)
       }
       break;
    case XC_ERROR:
-      if (st.trigger & VPAD_BUTTON_A) {
+      // + abre las opciones tambien aqui: si Xbox Cloud Gaming no esta en el pais, se llega a la region sin la lista
+      if (sUi.opciones) {
+         botones_opciones(&st, d, ahora, tocado, tx, ty);
+      } else if (st.trigger & VPAD_BUTTON_PLUS) {
+         abrir_opciones(OPC_REGION);
+      } else if (st.trigger & VPAD_BUTTON_A) {
          xc_conectar();
       } else if (st.trigger & VPAD_BUTTON_X) {
          if (ahora < sUi.cerrarHasta) {
@@ -1140,7 +1369,7 @@ static void vibracion_parar(void)
    }
 }
 
-static void vibrar(uint64_t ahora, int jugando)
+static void vibrar_gamepad(uint64_t ahora, int jugando)
 {
    if (!jugando) {
       vibracion_parar();
@@ -1189,6 +1418,85 @@ static void vibrar(uint64_t ahora, int jugando)
    }
 }
 
+// Lo que pide el juego vibra en el GamePad y en los controles Pro a la vez.
+static void vibrar(uint64_t ahora, int jugando)
+{
+   vibrar_gamepad(ahora, jugando);
+   vibrar_pro(sVib.hasta != 0, sVib.fuerza);
+}
+
+// ---------------------------------------------------------------- registro de la salida
+
+// Al abrir la app se escribe la primera linea de SD:/wiiu/greenu/salida.txt y al cerrarla cada paso (al registro
+// UDP y a ese archivo, abriendolo y cerrandolo cada vez para que quede escrito aunque la consola se trabe y haya que
+// apagarla a la fuerza). Asi se sabe hasta donde llego el ultimo cierre.
+static uint64_t sSalidaDesde; // ms en que empezo el cierre (0 = todavia no)
+
+static void __attribute__((format(printf, 1, 2))) salida(const char *fmt, ...)
+{
+   char linea[200];
+   va_list ap;
+   va_start(ap, fmt);
+   vsnprintf(linea, sizeof(linea), fmt, ap);
+   va_end(ap);
+   uint64_t ms = OSTicksToMilliseconds(OSGetTime());
+   uint64_t desde = sSalidaDesde ? ms - sSalidaDesde : 0;
+   WHBLogPrintf("salida (%u ms): %s", (unsigned)desde, linea);
+   FILE *f = fopen(ARCHIVO_SALIDA, "a");
+   if (f) {
+      if (sSalidaDesde) {
+         fprintf(f, "%6u ms  %s\n", (unsigned)desde, linea);
+      } else {
+         fprintf(f, "           %s\n", linea);
+      }
+      fclose(f);
+   }
+}
+
+// El menu HOME deja a la app en segundo plano: el ciclo principal se detiene hasta que vuelva (o se cierre), asi
+// que aqui se apagan los motores, que si no seguirian vibrando. WHBProcIsRunning todavia deja pasar una vuelta del
+// ciclo despues de soltar la pantalla: en esa no se dibuja ni se decodifica (sin la pantalla, esperar a la GPU
+// podria no terminar nunca, y la orden de cerrar del menu HOME ya no se atenderia).
+static volatile int sFrente = 1;
+
+static uint32_t al_fondo(void *ctx)
+{
+   (void)ctx;
+   sFrente = 0;
+   vibracion_parar();
+   mandos_pro_parar();
+   salida("menu HOME (segundo plano)");
+   return 0;
+}
+
+static uint32_t al_frente(void *ctx)
+{
+   (void)ctx;
+   sFrente = 1;
+   salida("de vuelta del menu HOME");
+   return 0;
+}
+
+static void salida_abrir(void)
+{
+   mkdir("fs:/vol/external01/wiiu", 0777);
+   mkdir("fs:/vol/external01/wiiu/greenu", 0777);
+   FILE *f = fopen(ARCHIVO_SALIDA, "w");
+   if (!f) {
+      return;
+   }
+   OSCalendarTime t;
+   OSTicksToCalendarTime(OSGetTime(), &t);
+   fprintf(f, "GreenU %s abierto el %04d-%02d-%02d a las %02d:%02d:%02d\n", VERSION, (int)t.tm_year,
+           (int)t.tm_mon + 1, (int)t.tm_mday, (int)t.tm_hour, (int)t.tm_min, (int)t.tm_sec);
+   fclose(f);
+}
+
+static void salida_empezar(void)
+{
+   sSalidaDesde = OSTicksToMilliseconds(OSGetTime());
+}
+
 // ---------------------------------------------------------------- inicio
 
 // El idioma de la consola (Configuracion de la consola), para la primera vez que se abre la app.
@@ -1224,10 +1532,18 @@ int main(int argc, char **argv)
    AXInitWithParams(&audio);
    plat_wiiu_memoria_red(); // antes de abrir sockets
    WHBLogUdpInit();
-   WHBLogPrint("GreenU (caratulas, buscador e idiomas)");
+   WHBLogPrint("GreenU " VERSION);
    WHBLogPrint(AXIsInit() ? "audio: AX listo a 48 kHz (sonido de carga callado)" : "audio: AX no se inicio");
+   WHBLogPrintf("memoria de la red: %s", plat_wiiu_memoria_red_estado());
+   salida_abrir();
+   ProcUIRegisterCallback(PROCUI_CALLBACK_RELEASE, al_fondo, NULL, 100);
+   ProcUIRegisterCallback(PROCUI_CALLBACK_ACQUIRE, al_frente, NULL, 100);
+   // controles Pro (y el resto de los mandos inalambricos, que no se usan)
+   KPADInit();
+   WPADEnableURCC(TRUE);
 
    ajustes_cargar();
+   red_poner_region(ajustes_region()); // antes de la primera peticion
    idioma_poner(ajustes_idioma() >= 0 ? ajustes_idioma() : idioma_de_la_consola());
    WHBLogPrintf("idioma: %s", idioma_clave(idioma_actual()));
 
@@ -1238,8 +1554,11 @@ int main(int argc, char **argv)
       texto_iniciar(info, sizeof(info)); // si falla, se ve todo menos las letras
       WHBLogPrint(info);
    }
-   sVideo.ok = dec_open(info, sizeof(info)) == 0;
+   sVideo.ok = dec_open(info, sizeof(info)) == 0; // prueba: se vuelve a abrir en cada partida
    WHBLogPrint(info);
+   if (sVideo.ok) {
+      dec_close();
+   }
    red_iniciar();
    stream_iniciar();
    if (xc_iniciar() != 0) {
@@ -1255,7 +1574,7 @@ int main(int argc, char **argv)
       xc_info(&sInfo);
       if ((int)sInfo.estado != ultimoEstado) {
          if (sInfo.estado == XC_PREPARANDO && ultimoEstado != XC_JUGANDO) {
-            video_reiniciar(); // nada de la partida anterior
+            sVideo.reiniciar = 1; // (abajo, solo con la app al frente)
          }
          if (sInfo.estado == XC_JUGANDO) {
             sUi.jugandoDesde = xc_ahora_ms();
@@ -1270,6 +1589,16 @@ int main(int argc, char **argv)
       }
       // las caratulas solo se bajan en la lista (durante la partida la conexion es para el video)
       caratulas_pausar(sInfo.estado == XC_PREPARANDO || sInfo.estado == XC_JUGANDO);
+      if (!sFrente) {
+         OSSleepTicks(OSMillisecondsToTicks(16)); // en el menu HOME: nada de pantalla (ver al_fondo)
+         continue;
+      }
+      if (sVideo.reiniciar) {
+         sVideo.reiniciar = 0;
+         video_reiniciar();
+      } else if (dec_abierto() && sInfo.estado != XC_PREPARANDO && sInfo.estado != XC_JUGANDO) {
+         video_cerrar(); // termino la partida
+      }
       botones();
       vibrar(xc_ahora_ms(), sInfo.estado == XC_JUGANDO);
       if (sInfo.estado == XC_PREPARANDO || sInfo.estado == XC_JUGANDO) {
@@ -1292,18 +1621,43 @@ int main(int argc, char **argv)
       sUi.cuadro++;
    }
 
-   WHBLogPrint("saliendo");
+   // Cerrar desde el menu HOME o al apagar: WHBProcIsRunning ya llamo a ProcUIShutdown y la app tiene que terminar
+   // sola. Nada aqui puede esperar sin limite (la consola se quedaria en "cargando" para siempre).
+   salida_empezar();
+   salida("cerrando (estado %d, memoria de la red %s)", (int)sInfo.estado, plat_wiiu_memoria_red_estado());
    vibracion_parar();
-   xc_terminar();
-   caratulas_terminar();
-   if (sVideo.ok) {
-      dec_close();
+   mandos_pro_parar();
+   caratulas_avisar_salida(); // que vaya parando mientras se cierra lo de la nube
+   int redOk = xc_terminar() == 0;
+   salida("%s", redOk ? "hilo de red terminado" : "el hilo de red NO termino");
+   int carOk = caratulas_terminar() == 0;
+   salida("%s", carOk ? "hilo de caratulas terminado" : "el hilo de caratulas NO termino");
+   if (dec_abierto()) {
+      if (sFrente) {
+         video_cerrar();
+         salida("decodificador cerrado");
+      } else {
+         // se cerro desde el menu HOME en plena partida: en segundo plano el decodificador no responde (asi se
+         // trababa la 1.0 al cerrar), asi que no se toca y lo libera el sistema al terminar la app
+         salida("decodificador abierto (partida): se deja al sistema");
+      }
+   } else {
+      salida("decodificador ya cerrado");
    }
-   red_terminar();
+   if (redOk && carOk) {
+      red_terminar(); // con un hilo todavia usandola no se toca
+      salida("red cerrada");
+   }
    texto_terminar();
    gpu_terminar();
+   salida("pantalla cerrada");
+   if (redOk) {
+      AXQuit(); // el sonido de la partida se cierra en el hilo de red
+      salida("sonido cerrado");
+   }
+   salida("WHBProcShutdown");
    WHBLogUdpDeinit();
-   AXQuit();
    WHBProcShutdown();
+   salida("fin de main"); // lo que sigue es de la consola (wut y el sistema)
    return 0;
 }

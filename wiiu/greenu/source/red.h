@@ -29,6 +29,27 @@ void red_terminar(void);
 // Hace fallar enseguida las peticiones en curso y las siguientes (para salir de la app).
 void red_cancelar(void);
 
+// Region para quien vive donde Xbox Cloud Gaming no esta: el portal decide por la IP si deja entrar y a que region
+// manda, y con la cabecera X-Forwarded-For se le presenta una IP del pais elegido (las de better-xcloud, igual que
+// green-nx). Solo va a xboxlive.com (Xbox Live y el portal de juego), no al inicio de sesion de Microsoft.
+enum
+{
+   RED_REGION_AUTOMATICA, // la de la conexion (sin cabecera)
+   RED_REGION_EEUU,
+   RED_REGION_BRASIL,
+   RED_REGION_JAPON,
+   RED_REGION_COREA,
+   RED_REGION_POLONIA,
+   RED_REGIONES
+};
+// Vale desde la siguiente peticion (se puede llamar desde cualquier hilo).
+void red_poner_region(int region);
+int red_region(void);
+// Nombre en espanol (pasarlo por T()) y clave para ajustes.txt ("eeuu"); de_clave devuelve -1 si no la conoce.
+const char *red_region_nombre(int region);
+const char *red_region_clave(int region);
+int red_region_de_clave(const char *clave);
+
 // metodo: "GET", "POST" o "DELETE". cuerpo puede ser NULL. tipo: el Content-Type del cuerpo.
 // cabeceras: lista de "Nombre: valor" terminada en NULL (o NULL).
 // Devuelve 0 si llego una respuesta HTTP (de cualquier codigo) y -1 si no.

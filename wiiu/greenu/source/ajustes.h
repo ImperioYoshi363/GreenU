@@ -9,3 +9,8 @@ void ajustes_cargar(void);
 int ajustes_idioma(void);
 // Lo cambia y guarda el archivo. 0 si se pudo guardar.
 int ajustes_poner_idioma(int i);
+
+// RED_REGION_... de red.h (RED_REGION_AUTOMATICA si nunca se eligio).
+int ajustes_region(void);
+// La cambia y guarda el archivo. 0 si se pudo guardar.
+int ajustes_poner_region(int r);

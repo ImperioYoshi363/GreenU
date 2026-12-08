@@ -117,6 +117,49 @@ void red_cancelar(void)
    sCancelado = 1;
 }
 
+static const struct
+{
+   const char *nombre, *clave, *ip;
+} REGIONES[RED_REGIONES] = {
+   {"Automática", "automatica", NULL},
+   {"Estados Unidos", "eeuu", "143.244.47.65"},
+   {"Brasil", "brasil", "169.150.198.66"},
+   {"Japón", "japon", "138.199.21.239"},
+   {"Corea del Sur", "corea", "121.125.60.151"},
+   {"Polonia", "polonia", "45.134.212.66"},
+};
+static volatile int sRegion = RED_REGION_AUTOMATICA;
+
+void red_poner_region(int region)
+{
+   sRegion = region >= 0 && region < RED_REGIONES ? region : RED_REGION_AUTOMATICA;
+}
+
+int red_region(void)
+{
+   return sRegion;
+}
+
+const char *red_region_nombre(int region)
+{
+   return REGIONES[region >= 0 && region < RED_REGIONES ? region : 0].nombre;
+}
+
+const char *red_region_clave(int region)
+{
+   return REGIONES[region >= 0 && region < RED_REGIONES ? region : 0].clave;
+}
+
+int red_region_de_clave(const char *clave)
+{
+   for (int i = 0; i < RED_REGIONES; i++) {
+      if (strcmp(clave, REGIONES[i].clave) == 0) {
+         return i;
+      }
+   }
+   return -1;
+}
+
 static size_t escribir(char *ptr, size_t size, size_t nmemb, void *ud)
 {
    RedRespuesta *r = ud;
@@ -177,9 +220,15 @@ int red_pedir_en(int canal, const char *metodo, const char *url, const char *cue
    const char *loc = idioma_locale();
    snprintf(idiomaCab, sizeof(idiomaCab), "Accept-Language: %s,%.2s;q=0.9", loc, loc);
    lista = curl_slist_append(lista, idiomaCab);
+   char ipCab[48];
    if (strstr(url, "xboxlive.com")) {
       lista = curl_slist_append(lista, "Origin: https://www.xbox.com");
       lista = curl_slist_append(lista, "Referer: https://www.xbox.com/");
+      const char *ip = REGIONES[sRegion].ip;
+      if (ip) {
+         snprintf(ipCab, sizeof(ipCab), "X-Forwarded-For: %s", ip);
+         lista = curl_slist_append(lista, ipCab);
+      }
    }
    char tipoCab[128];
    if (cuerpo && tipo) {

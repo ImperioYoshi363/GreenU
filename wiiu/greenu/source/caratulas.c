@@ -1,6 +1,7 @@
 #include "caratulas.h"
 
 #include "imagen.h"
+#include "plat_wiiu.h"
 #include "red.h"
 
 #include <coreinit/mutex.h>
@@ -223,18 +224,26 @@ static void vaciar(Ranura *r)
    r->pid[0] = r->uri[0] = 0;
 }
 
-void caratulas_terminar(void)
+void caratulas_avisar_salida(void)
+{
+   sSalir = 1;
+}
+
+int caratulas_terminar(void)
 {
    if (!sHilo) {
-      return;
+      return 0;
    }
    sSalir = 1;
-   int r;
-   OSJoinThread(sHilo, &r);
+   if (plat_wiiu_esperar_hilo(sHilo, 3000) != 0) {
+      WHBLogPrint("caratulas: el hilo no termino en 3 s");
+      return -1; // sigue usando sus ranuras: no se tocan
+   }
    for (int i = 0; i < RANURAS; i++) {
       vaciar(&sR[i]);
    }
    WHBLogPrintf("caratulas: %d bajadas, %d del cache de la SD, %d fallos", sBajadas, sDelCache, sFallos);
+   return 0;
 }
 
 void caratulas_cuadro(void)

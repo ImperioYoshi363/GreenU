@@ -14,7 +14,8 @@ typedef struct
    int32_t status;
 } FrameNV12;
 
-// Prepara el decodificador. Devuelve 0 si funciono; en *info deja un texto con lo que paso.
+// Prepara el decodificador. Devuelve 0 si funciono; en *info deja un texto con lo que paso. Si falla no queda
+// nada abierto.
 int dec_open(char *info, int infoLen);
 
 // Decodifica una unidad de acceso (un cuadro, Annex B). Devuelve el codigo de H264DECExecute.
@@ -27,7 +28,9 @@ const FrameNV12 *dec_frame(void);
 // Cuantos cuadros ha entregado el decodificador desde dec_open().
 uint32_t dec_output_count(void);
 
-// Vuelve a empezar (para repetir el video o cambiar de archivo).
-void dec_restart(void);
+// 1 entre dec_open (que funciono) y dec_close.
+int dec_abierto(void);
 
+// Cierra y libera todo (dec_frame da NULL). Solo con la app al frente: con el menu HOME abierto (segundo plano) las
+// funciones del decodificador no vuelven y la consola se queda en "cargando" al cerrar la app.
 void dec_close(void);

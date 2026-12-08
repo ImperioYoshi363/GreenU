@@ -1,12 +1,12 @@
-# GreenU 1.0
+# GreenU 1.1
 
-Xbox Cloud Gaming en la Wii U: app homebrew para Aroma (.wuhb) que juega en la nube de Xbox con el GamePad, en la
+Xbox Cloud Gaming en la Wii U: app homebrew para Aroma (.wuhb) que juega en la nube de Xbox con el GamePad (o un control Pro de Wii U), en la
 TV y en la pantalla del GamePad a la vez. Video 720p a 60 fps, sonido, vibración, lista de juegos con carátulas,
 buscador y cuatro idiomas (español, inglés, portugués y francés).
 
 *English: [README.md](README.md)*
 
-El instalable de esta versión está en `versiones/greenu-1.0.wuhb` (probado en la consola el 2026-12-06) y en
+El instalable de esta versión está en `versiones/greenu-1.1.wuhb` (probado en la consola el 2026-12-08) y en
 [Releases](../../releases).
 
 Se necesita una Wii U con Aroma y una cuenta de Microsoft: GreenU juega lo que la cuenta ya puede jugar en la nube
@@ -19,7 +19,7 @@ Se necesita una Wii U con Aroma y una cuenta de Microsoft: GreenU juega lo que l
    computadora y escribir el código.
 3. Recomendado: salida de TV de la consola a 720p (Configuración de la consola > TV), porque el juego llega en 720p.
 
-Controles en la lista:
+Controles en la lista (GamePad o control Pro, con los mismos botones):
 
 | Botón | Qué hace |
 | --- | --- |
@@ -27,15 +27,21 @@ Controles en la lista:
 | A | jugar |
 | Y | buscar (teclado en pantalla) |
 | B | quitar la búsqueda |
-| + | Opciones: idioma, actualizar la lista, cerrar sesión |
+| + | Opciones: idioma, región, actualizar la lista, cerrar sesión |
 
-Jugando, el GamePad es un control de Xbox por posición (el botón de abajo es la A de Xbox, el de la derecha la B,
-etc.; ZL/ZR son los gatillos). Mantener **- y +** para salir del juego; tocar la pantalla muestra los números de la
-conexión.
+Jugando, el GamePad (y cualquier control Pro, hasta 4, con vibración) es un control de Xbox por posición (el botón de abajo es la A de Xbox, el de la derecha la B,
+etc.; ZL/ZR son los gatillos). Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los
+números de la conexión.
+
+¿Vives en un país donde Xbox Cloud Gaming no está disponible? En **Opciones > Región** Xbox ve tu conexión como
+si fuera de Estados Unidos, Brasil, Japón, Corea del Sur o Polonia (lo mismo que hacen green-nx y Better xCloud).
+Elige el más cercano: el juego corre en un servidor de esa región y uno lejano agrega retraso. Bajo tu propio
+riesgo.
 
 En la SD (`SD:/wiiu/greenu/`) quedan la sesión (`cuenta.json`, **privado**: quien lo tenga puede usar la
 cuenta; Opciones > Cerrar sesión lo borra), los ajustes
-(`ajustes.txt`) y el caché de carátulas (`caratulas/`). El registro se ve en la PC con `python tools/udp_log.py`.
+(`ajustes.txt`: idioma y región), el caché de carátulas (`caratulas/`) y
+`salida.txt`, los pasos de la última vez que se cerró la app (si la consola se traba al cerrar, ahí se ve dónde). El registro se ve en la PC con `python tools/udp_log.py`.
 
 ## Compilar
 
