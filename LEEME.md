@@ -27,7 +27,15 @@ Controles en la lista (GamePad o control Pro, con los mismos botones):
 | A | jugar |
 | Y | buscar (teclado en pantalla) |
 | B | quitar la búsqueda |
+| L / R | cambiar entre los juegos en la nube y tus consolas (si la cuenta tiene alguna Xbox) |
 | + | Opciones: idioma, región, actualizar la lista, cerrar sesión |
+
+**Juego a distancia con tu propia Xbox:** si la cuenta tiene una Xbox con las funciones remotas activadas
+(Configuración > Dispositivos y conexiones > Funciones remotas), con L / R se pasa a **Tus consolas**; con A se
+conecta y se juega a lo que tenga abierto. La Xbox tiene que estar encendida o en reposo (si está en reposo, la
+despierta: puede tardar un minuto). No depende del país: si Xbox Cloud Gaming no deja entrar a la cuenta pero tiene
+una Xbox, GreenU abre directamente en tus consolas. Mismo protocolo que el juego a distancia de green-nx. *Todavía
+sin probar en una consola.*
 
 Jugando, el GamePad (y cualquier control Pro, hasta 4, con vibración) es un control de Xbox por posición (el botón de abajo es la A de Xbox, el de la derecha la B,
 etc.; ZL/ZR son los gatillos). Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los

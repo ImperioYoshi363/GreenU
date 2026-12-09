@@ -35,7 +35,14 @@ In the game list (GamePad or Pro Controller, same buttons):
 | A | play |
 | Y | search |
 | B | clear the search |
+| L / R | switch between cloud games and your consoles (if the account has an Xbox) |
 | + | Options: language, region, refresh the list, sign out |
+
+**Remote play from your own Xbox:** if the account has an Xbox with remote features turned on (Settings > Devices &
+connections > Remote features), L / R switches to **Your consoles**; A connects and plays whatever is open on it. The
+Xbox has to be on or asleep (an asleep one is woken up, which can take a minute). It does not depend on the country:
+if Xbox Cloud Gaming does not let the account in but it has an Xbox, GreenU opens straight on your consoles. Same
+protocol as green-nx's remote play. *Not tested on a console yet.*
 
 While playing, the GamePad (and any Pro Controller) is an Xbox controller by position: the bottom button (Wii U B) is Xbox A, the right one
 (A) is B, the left one (Y) is X and the top one (X) is Y; L/R are LB/RB, ZL/ZR the triggers, + is Menu and − is

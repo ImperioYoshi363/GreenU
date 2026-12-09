@@ -67,6 +67,18 @@
 
 #define SALIR_MS 1500 // mantener - y + para dejar de jugar
 
+// Tarjetas de las consolas (hasta XC_MAX_CONSOLAS en una fila, centradas).
+#define CON_W     260.0f
+#define CON_H     300.0f
+#define CON_AIRE  24.0f
+#define CON_Y     170.0f
+
+enum
+{
+   VISTA_JUEGOS,
+   VISTA_CONSOLAS
+};
+
 enum
 {
    OPC_IDIOMA,
@@ -89,6 +101,9 @@ typedef struct
    char busqueda[48];               // lo escrito (UTF-8)
    char normas[XC_MAX_JUEGOS][96];  // nombres para buscar (minusculas, sin acentos ni signos)
    char cortos[XC_MAX_JUEGOS][64];  // nombres recortados al ancho de la caratula ("" = falta calcular)
+   // consolas (juego a distancia): L / R cambia entre los juegos en la nube y las Xbox de la cuenta
+   int vista;                       // VISTA_JUEGOS o VISTA_CONSOLAS
+   int consola;                     // la elegida en sInfo.consolas
    // teclado
    int teclado;
    int tcol, tfila;
@@ -309,6 +324,14 @@ static void lista_nueva(void)
       sUi.cortos[i][0] = 0;
    }
    filtrar();
+   if (sInfo.numConsolas == 0) {
+      sUi.vista = VISTA_JUEGOS;
+   } else if (sInfo.numJuegos == 0) {
+      sUi.vista = VISTA_CONSOLAS; // sin juegos en la nube: lo unico que se puede jugar son las consolas
+   }
+   if (sUi.consola >= sInfo.numConsolas) {
+      sUi.consola = 0;
+   }
 }
 
 static void mover(int d)
@@ -562,6 +585,14 @@ static void pantalla_catalogo(void)
    if (sInfo.numJuegos == 0) {
       snprintf(t, sizeof(t), T("Tus juegos en la nube (%d)"), 0);
       texto(48, 110, 32, BLANCO, t);
+      if (sInfo.nube[0]) {
+         // el portal de la nube no dejo entrar, pero la cuenta tiene una Xbox para jugar a distancia
+         float alto = texto_parrafo(48, 180, 1184, 28, CLARO,
+                                    T("Xbox Cloud Gaming no dejó entrar a esta cuenta, pero puedes jugar a distancia "
+                                      "con tu Xbox: presiona L o R."));
+         texto_parrafo(48, 180 + alto + 24, 1184, 22, GRIS, sInfo.nube);
+         return;
+      }
       texto_parrafo(48, 180, 1184, 28, GRIS,
                     T("Esta cuenta no tiene juegos para jugar en la nube. Los gratuitos (como Fortnite) y los de "
                       "Xbox Game Pass Ultimate aparecen aquí."));
@@ -607,6 +638,94 @@ static void pantalla_catalogo(void)
    if (sUi.fila + FILAS < filasTotal) {
       gpu_rect(620, 650, 40, 4, GRIS, 0.8f);
    }
+}
+
+// ---- consolas (juego a distancia)
+
+static float consola_x(int i)
+{
+   float total = (float)sInfo.numConsolas * CON_W + (float)(sInfo.numConsolas - 1) * CON_AIRE;
+   return 640.0f - total * 0.5f + (float)i * (CON_W + CON_AIRE);
+}
+
+static const char *consola_nombre(const XcConsola *c)
+{
+   return c->nombre[0] ? c->nombre : T("Tu Xbox");
+}
+
+// "XboxSeriesX" -> "Xbox Series X"
+static void consola_tipo(char *o, size_t n, const char *tipo)
+{
+   static const struct
+   {
+      const char *clave, *nombre;
+   } TIPOS[] = {{"XboxSeriesX", "Xbox Series X"}, {"XboxSeriesS", "Xbox Series S"}, {"XboxOneX", "Xbox One X"},
+                {"XboxOneS", "Xbox One S"},       {"XboxOne", "Xbox One"}};
+   for (unsigned i = 0; i < sizeof(TIPOS) / sizeof(TIPOS[0]); i++) {
+      if (strcmp(tipo, TIPOS[i].clave) == 0) {
+         snprintf(o, n, "%s", TIPOS[i].nombre);
+         return;
+      }
+   }
+   snprintf(o, n, "%s", tipo[0] ? tipo : "Xbox");
+}
+
+static const char *consola_estado(const XcConsola *c, uint32_t *color)
+{
+   if (strcmp(c->estado, "On") == 0) {
+      *color = VERDE;
+      return T("Encendida");
+   }
+   if (strcmp(c->estado, "ConnectedStandby") == 0) {
+      *color = AMARILLO;
+      return T("En reposo (se enciende sola)");
+   }
+   *color = ROJO;
+   if (strcmp(c->estado, "Off") == 0) {
+      return T("Apagada");
+   }
+   return c->estado[0] ? c->estado : T("Sin estado");
+}
+
+static void pantalla_consolas(void)
+{
+   char t[160];
+   snprintf(t, sizeof(t), T("Tus consolas (%d)"), sInfo.numConsolas);
+   texto(48, 100, 30, BLANCO, t);
+   texto_derecha(1232, 108, 22, GRIS, T("L / R: juegos en la nube"));
+   for (int i = 0; i < sInfo.numConsolas; i++) {
+      const XcConsola *c = &sInfo.consolas[i];
+      float x = consola_x(i), y = CON_Y;
+      int elegida = i == sUi.consola;
+      if (elegida) {
+         gpu_rect(x - 5, y - 5, CON_W + 10, CON_H + 10, VERDE, 1.0f);
+      }
+      gpu_rect(x, y, CON_W, CON_H, elegida ? PANEL2 : PANEL, 1.0f);
+      uint32_t colorEstado;
+      const char *estado = consola_estado(c, &colorEstado);
+      // el icono: un cuadro con la X, verde si la consola esta encendida
+      gpu_rect(x + 24, y + 28, 72, 72, colorEstado == VERDE ? VERDE : PANEL2, 1.0f);
+      if (colorEstado != VERDE) {
+         gpu_rect(x + 24, y + 28, 72, 72, GRIS, 0.35f);
+      }
+      texto_centrado(x + 60, y + 38, 44, colorEstado == VERDE ? FONDO : BLANCO, "X");
+      char l[96];
+      recortar(l, sizeof(l), consola_nombre(c), 28, CON_W - 48);
+      texto(x + 24, y + 124, 28, elegida ? BLANCO : CLARO, l);
+      char tipo[48];
+      consola_tipo(tipo, sizeof(tipo), c->tipo);
+      texto(x + 24, y + 166, 20, GRIS, tipo);
+      gpu_rect(x + 24, y + 222, 14, 14, colorEstado, 1.0f);
+      recortar(l, sizeof(l), estado, 20, CON_W - 72);
+      texto(x + 48, y + 214, 20, CLARO, l);
+      if (elegida) {
+         texto(x + 24, y + 256, 20, VERDE, T("A: jugar a distancia"));
+      }
+   }
+   texto_parrafo(48, CON_Y + CON_H + 40, 1184, 22, GRIS,
+                 T("Juega en la Wii U a lo que tengas abierto en tu Xbox. La Xbox tiene que estar encendida o en "
+                   "reposo, con las funciones remotas activadas (Configuración > Dispositivos y conexiones > "
+                   "Funciones remotas)."));
 }
 
 static void pantalla_teclado(void)
@@ -713,7 +832,9 @@ static void pantalla_preparando(void)
    texto_centrado(640, 190, 40, BLANCO, sInfo.juego);
    texto_centrado(640, 300, 30, CLARO, sInfo.paso);
    puntos(640, 380);
-   texto_centrado(640, 470, 22, GRIS, T("La primera vez puede tardar uno o dos minutos."));
+   texto_centrado(640, 470, 22, GRIS,
+                  sInfo.casa ? T("Si tu Xbox estaba en reposo, puede tardar un minuto en despertar.")
+                             : T("La primera vez puede tardar uno o dos minutos."));
 }
 
 static void pantalla_fin(void)
@@ -786,13 +907,22 @@ static void dibujar(void)
          pantalla_teclado();
          pie(T("A: escribir     B: borrar     +: listo"));
       } else {
-         pantalla_catalogo();
+         int consolas = sUi.vista == VISTA_CONSOLAS && sInfo.numConsolas > 0;
+         if (consolas) {
+            pantalla_consolas();
+         } else {
+            pantalla_catalogo();
+         }
          if (sUi.opciones) {
             pantalla_opciones();
             pie(T("A: elegir     B: volver"));
+         } else if (consolas) {
+            pie(T("A: jugar     +: opciones"));
+         } else if (sUi.busqueda[0]) {
+            pie(T("A: jugar     Y: buscar     B: quitar la búsqueda     +: opciones"));
          } else {
-            pie(sUi.busqueda[0] ? T("A: jugar     Y: buscar     B: quitar la búsqueda     +: opciones")
-                                : T("A: jugar     Y: buscar     +: opciones"));
+            pie(sInfo.numConsolas > 0 ? T("A: jugar     Y: buscar     L / R: tus consolas     +: opciones")
+                                      : T("A: jugar     Y: buscar     +: opciones"));
          }
       }
       break;
@@ -1086,6 +1216,20 @@ static void jugar(int pos)
    xc_jugar(i);
 }
 
+static void jugar_consola(int i)
+{
+   if (i < 0 || i >= sInfo.numConsolas) {
+      return;
+   }
+   if (!sVideo.ok) {
+      avisar(T("El decodificador de video de la consola no abrió (ver el registro)"), 4000);
+      return;
+   }
+   WHBLogPrintf("A en la consola %s (%s, %s)", consola_nombre(&sInfo.consolas[i]), sInfo.consolas[i].tipo,
+                sInfo.consolas[i].estado);
+   xc_jugar_consola(i);
+}
+
 static void cambiar_idioma(int d)
 {
    int i = (idioma_actual() + d + NUM_IDIOMAS) % NUM_IDIOMAS;
@@ -1236,9 +1380,45 @@ static void botones_teclado(const VPADStatus *st, int d, int tocado, float tx, f
    }
 }
 
+static void botones_consolas(const VPADStatus *st, int d, int tocado, float tx, float ty)
+{
+   if (st->trigger & (VPAD_BUTTON_L | VPAD_BUTTON_R)) {
+      sUi.vista = VISTA_JUEGOS;
+      return;
+   }
+   int n = sInfo.numConsolas;
+   if (d & DIR_IZQ) {
+      sUi.consola = (sUi.consola + n - 1) % n;
+   } else if (d & DIR_DER) {
+      sUi.consola = (sUi.consola + 1) % n;
+   }
+   if (tocado) {
+      for (int i = 0; i < n; i++) {
+         float x = consola_x(i);
+         if (tx >= x && tx < x + CON_W && ty >= CON_Y && ty < CON_Y + CON_H) {
+            if (i == sUi.consola) {
+               jugar_consola(i); // tocar la que ya estaba elegida la conecta
+            } else {
+               sUi.consola = i;
+            }
+            return;
+         }
+      }
+   }
+   if (st->trigger & VPAD_BUTTON_A) {
+      jugar_consola(sUi.consola);
+   } else if (st->trigger & VPAD_BUTTON_PLUS) {
+      abrir_opciones(OPC_IDIOMA);
+   }
+}
+
 static void botones_lista(const VPADStatus *st, int d, uint64_t ahora, int tocado, float tx, float ty)
 {
    (void)ahora;
+   if ((st->trigger & (VPAD_BUTTON_L | VPAD_BUTTON_R)) && sInfo.numConsolas > 0) {
+      sUi.vista = VISTA_CONSOLAS;
+      return;
+   }
    if (d & DIR_IZQ) {
       mover(-1);
    } else if (d & DIR_DER) {
@@ -1321,6 +1501,8 @@ static void botones(void)
          botones_opciones(&st, d, ahora, tocado, tx, ty);
       } else if (sUi.teclado) {
          botones_teclado(&st, d, tocado, tx, ty);
+      } else if (sUi.vista == VISTA_CONSOLAS && sInfo.numConsolas > 0) {
+         botones_consolas(&st, d, tocado, tx, ty);
       } else {
          botones_lista(&st, d, ahora, tocado, tx, ty);
       }

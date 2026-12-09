@@ -27,6 +27,8 @@
 #define URL_XBL        "https://user.auth.xboxlive.com/user/authenticate"
 #define URL_XSTS       "https://xsts.auth.xboxlive.com/xsts/authorize"
 #define URL_GSSV       "https://xgpuweb.gssv-play-prod.xboxlive.com/v2/login/user"
+// El mismo portal para jugar a distancia con una Xbox propia (como green-nx: src/core/auth.cpp)
+#define URL_GSSV_CASA  "https://xhome.gssv-play-prod.xboxlive.com/v2/login/user"
 #define URL_CATALOGO   "https://displaycatalog.mp.microsoft.com/v7.0/products"
 // Permiso para que la consola en la nube entre con esta cuenta (POST /connect), como en green-nx.
 #define URL_PASSPORT   "https://login.live.com/oauth20_token.srf"
@@ -73,17 +75,24 @@ static volatile int sPedido;
 static volatile int sSalir;
 static volatile int sDejar;   // el usuario quiere dejar de jugar (o cancelar mientras se prepara)
 static volatile int sEnJuego; // el hilo de red esta en jugar()
-static char sPedidoTitulo[48], sPedidoNombre[96];
+static char sPedidoTitulo[48], sPedidoNombre[96]; // con sPedidoCasa, sPedidoTitulo es el serverId de la consola
+static volatile int sPedidoCasa;
 static XcInfo sInfo; // protegido por sMutex
 
 // Solo los toca el hilo de red. Nunca van al registro.
 static char *sRefresh;
 static char *sGsToken;
 static char sBase[160];
+// Juego a distancia (oferta "xhome"): su propio token y region. NULL / "" si la cuenta no tiene consolas.
+static char *sGsTokenCasa;
+static char sBaseCasa[160];
+static int sCasa; // la partida de ahora es con una Xbox propia: gs_pedir usa el portal de xhome
 
-// Lista de juegos mientras se arma (hilo de red).
+// Lista de juegos y de consolas mientras se arma (hilo de red).
 static XcJuego sJuegos[XC_MAX_JUEGOS];
 static int sNumJuegos;
+static XcConsola sConsolas[XC_MAX_CONSOLAS];
+static int sNumConsolas;
 
 uint64_t xc_ahora_ms(void)
 {
@@ -171,9 +180,11 @@ static void poner_listo(void)
    sInfo.estado = XC_LISTO;
    sInfo.numJuegos = sNumJuegos;
    memcpy(sInfo.juegos, sJuegos, sizeof(XcJuego) * (size_t)sNumJuegos);
+   sInfo.numConsolas = sNumConsolas;
+   memcpy(sInfo.consolas, sConsolas, sizeof(XcConsola) * (size_t)sNumConsolas);
    sInfo.version++;
    OSUnlockMutex(&sMutex);
-   WHBLogPrintf("xcloud: listo, %d juegos", sNumJuegos);
+   WHBLogPrintf("xcloud: listo, %d juegos y %d consolas", sNumJuegos, sNumConsolas);
 }
 
 void xc_info(XcInfo *info)
@@ -588,6 +599,52 @@ static int xsts(const char *userToken, const char *rp, char **token, char *gamer
    return 0;
 }
 
+// Entra al portal de juego a distancia (xhome) con el mismo permiso que el de la nube. No es un error que falle:
+// una cuenta sin Xbox con las funciones remotas activadas no entra, y entonces solo se juega en la nube.
+static void portal_casa(const char *tokGssv)
+{
+   free(sGsTokenCasa);
+   sGsTokenCasa = NULL;
+   sBaseCasa[0] = 0;
+   char *q = comillas(tokGssv);
+   char *cuerpo = armar("{\"token\":%s,\"offeringId\":\"xhome\"}", q);
+   free(q);
+   const char *cab[] = {"x-gssv-client: XboxComBrowser", "Accept: application/json", NULL};
+   RedRespuesta r;
+   int ok = red_pedir("POST", URL_GSSV_CASA, cuerpo, T_JSON, cab, &r);
+   free(cuerpo);
+   Json *g = ok == 0 && r.estado == 200 ? json_leer(r.cuerpo) : NULL;
+   const char *gs = json_texto(g, "gsToken");
+   Json *regiones = json_ruta(g, "offeringSettings.regions");
+   const char *base = NULL;
+   for (int i = 0; i < json_cuantos(regiones) && !base; i++) {
+      Json *reg = json_elemento(regiones, i);
+      if (json_verdad(reg, "isDefault")) {
+         base = json_texto(reg, "baseUri");
+      }
+   }
+   if (gs && base) {
+      sGsTokenCasa = strdup(gs);
+      snprintf(sBaseCasa, sizeof(sBaseCasa), "%s", base);
+      size_t l = strlen(sBaseCasa);
+      while (l && sBaseCasa[l - 1] == '/') {
+         sBaseCasa[--l] = 0;
+      }
+      WHBLogPrintf("xcloud: juego a distancia -> %s", sBaseCasa);
+   } else if (ok == 0 && r.estado == 200) {
+      // (sin el cuerpo: podria traer el token)
+      WHBLogPrint("xcloud: sin juego a distancia (la respuesta no trae gsToken o region por defecto)");
+   } else {
+      char d[320];
+      detalle_de(d, sizeof(d), &r);
+      WHBLogPrintf("xcloud: sin juego a distancia (%s)", d);
+   }
+   json_liberar(g);
+   red_liberar(&r);
+}
+
+// 0 = listo; -1 = error de la cuenta (en pantalla); -2 = la cuenta entro, pero el portal de la nube no dejo entrar
+// (en pantalla, sin sGsToken): si entro al de juego a distancia (sGsTokenCasa), todavia se puede jugar con una Xbox.
 static int xbox_y_portal(const char *acceso)
 {
    // 1. token de usuario de Xbox Live
@@ -629,19 +686,24 @@ static int xbox_y_portal(const char *acceso)
    }
    free(userToken);
 
-   // 3. el portal: token de juego y la region que nos toca
+   // 3. el portal: token de juego y la region que nos toca (y el de juego a distancia, si la cuenta tiene Xbox)
    poner_paso("Conectando con Xbox Cloud Gaming...");
+   portal_casa(tokGssv);
    q = comillas(tokGssv);
    free(tokGssv);
    cuerpo = armar("{\"token\":%s,\"offeringId\":\"xgpuweb\"}", q);
    free(q);
+   // el token de antes (de otra region, o de antes de cerrar sesion) ya no sirve si este portal no deja entrar
+   free(sGsToken);
+   sGsToken = NULL;
+   sBase[0] = 0;
    const char *cabG[] = {"x-gssv-client: XboxComBrowser", "Accept: application/json", NULL};
    Json *g = NULL;
    ok = pedir_json("Xbox Cloud Gaming no dejó entrar", "POST", URL_GSSV, cuerpo, T_JSON, cabG, &g);
    free(cuerpo);
    if (ok != 0) {
       pista_region(1);
-      return -1;
+      return -2;
    }
    const char *gs = json_texto(g, "gsToken");
    Json *regiones = json_ruta(g, "offeringSettings.regions");
@@ -660,9 +722,8 @@ static int xbox_y_portal(const char *acceso)
                       : "Ninguna región por defecto: ¿Xbox Cloud Gaming no está disponible en tu país?");
       pista_region(0);
       json_liberar(g);
-      return -1;
+      return -2;
    }
-   free(sGsToken);
    sGsToken = strdup(gs);
    snprintf(sBase, sizeof(sBase), "%s", base);
    size_t l = strlen(sBase);
@@ -801,16 +862,69 @@ static int cargar_catalogo(void)
    return 0;
 }
 
+// ---------------------------------------------------------------- consolas (juego a distancia)
+
+// Las Xbox de la cuenta con las funciones remotas activadas (GET /v6/servers/home, como green-nx:
+// src/core/catalog.cpp). No es un error que falle: la lista queda vacia y solo se ve la nube.
+static void cargar_consolas(void)
+{
+   sNumConsolas = 0;
+   if (!sGsTokenCasa || !sBaseCasa[0]) {
+      return;
+   }
+   poner_paso("Buscando tus consolas...");
+   char *aut = armar("Authorization: Bearer %s", sGsTokenCasa);
+   char *url = armar("%s/v6/servers/home", sBaseCasa);
+   const char *cab[] = {"Accept: application/json", "X-Gssv-Client: XboxComBrowser", INFO_DISPOSITIVO, aut, NULL};
+   RedRespuesta r;
+   int ok = red_pedir("GET", url, NULL, NULL, cab, &r);
+   free(url);
+   free(aut);
+   if (ok != 0 || r.estado != 200) {
+      char d[320];
+      detalle_de(d, sizeof(d), &r);
+      WHBLogPrintf("xcloud: no se pudo leer la lista de consolas (%s)", d);
+      red_liberar(&r);
+      return;
+   }
+   Json *j = json_leer(r.cuerpo);
+   red_liberar(&r);
+   Json *res = json_campo(j, "results");
+   for (int i = 0; i < json_cuantos(res) && sNumConsolas < XC_MAX_CONSOLAS; i++) {
+      Json *it = json_elemento(res, i);
+      const char *id = json_texto(it, "serverId");
+      if (!id || !*id) {
+         continue;
+      }
+      // el nombre viene como deviceName (xbox.com); green-nx lo lee como serverName
+      const char *nombre = json_texto(it, "deviceName");
+      if (!nombre || !*nombre) {
+         nombre = json_texto(it, "serverName");
+      }
+      const char *tipo = json_texto(it, "consoleType");
+      const char *estado = json_texto(it, "powerState");
+      XcConsola *c = &sConsolas[sNumConsolas++];
+      memset(c, 0, sizeof(*c));
+      snprintf(c->serverId, sizeof(c->serverId), "%s", id);
+      snprintf(c->nombre, sizeof(c->nombre), "%s", nombre ? nombre : "");
+      snprintf(c->tipo, sizeof(c->tipo), "%s", tipo ? tipo : "");
+      snprintf(c->estado, sizeof(c->estado), "%s", estado ? estado : "");
+      WHBLogPrintf("xcloud: consola \"%s\" [%s] %s", c->nombre, c->tipo, c->estado);
+   }
+   WHBLogPrintf("xcloud: %d consolas para jugar a distancia", sNumConsolas);
+   json_liberar(j);
+}
+
 // ---------------------------------------------------------------- el trabajo completo
 
 static void conectar(void)
 {
    OSLockMutex(&sMutex);
-   sInfo.numJuegos = 0;
-   sInfo.gamertag[0] = sInfo.region[0] = sInfo.error[0] = sInfo.detalle[0] = 0;
+   sInfo.numJuegos = sInfo.numConsolas = 0;
+   sInfo.gamertag[0] = sInfo.region[0] = sInfo.error[0] = sInfo.detalle[0] = sInfo.nube[0] = 0;
    sInfo.version++;
    OSUnlockMutex(&sMutex);
-   sNumJuegos = 0;
+   sNumJuegos = sNumConsolas = 0;
 
    char *acceso = NULL;
    if (!sRefresh) {
@@ -831,9 +945,31 @@ static void conectar(void)
    }
    int ok = xbox_y_portal(acceso);
    free(acceso);
+   if (ok == -2 && sGsTokenCasa) {
+      // La nube no dejo entrar (pasa en los paises donde Xbox Cloud Gaming no esta), pero el juego a distancia no
+      // depende del pais: si la cuenta tiene una Xbox, se sigue sin juegos en la nube y con el motivo a la vista.
+      // El error ya se puso en pantalla; se guarda por si no hay consolas.
+      char error[128], detalle[320];
+      OSLockMutex(&sMutex);
+      snprintf(error, sizeof(error), "%s", sInfo.error);
+      snprintf(detalle, sizeof(detalle), "%s", sInfo.detalle);
+      OSUnlockMutex(&sMutex);
+      WHBLogPrint("xcloud: sin la nube; se buscan las consolas para jugar a distancia");
+      cargar_consolas();
+      if (sNumConsolas == 0) {
+         poner_error(error, detalle);
+         return;
+      }
+      OSLockMutex(&sMutex);
+      snprintf(sInfo.nube, sizeof(sInfo.nube), "%s: %s", error, detalle);
+      OSUnlockMutex(&sMutex);
+      poner_listo();
+      return;
+   }
    if (ok != 0 || cargar_catalogo() != 0) {
       return;
    }
+   cargar_consolas();
    poner_listo();
 }
 
@@ -884,11 +1020,13 @@ static int esperar_juego(uint32_t ms)
    return dejar();
 }
 
-// Peticion al portal de la region (sBase + ruta) con el token de juego.
+// Peticion al portal de la region (sBase + ruta) con el token de juego; en una partida con una Xbox propia, al de
+// juego a distancia.
 static int gs_pedir(const char *metodo, const char *ruta, const char *cuerpo, RedRespuesta *r)
 {
-   char *url = armar("%s%s", sBase, ruta);
-   char *aut = armar("Authorization: Bearer %s", sGsToken ? sGsToken : "");
+   const char *tok = sCasa ? sGsTokenCasa : sGsToken;
+   char *url = armar("%s%s", sCasa ? sBaseCasa : sBase, ruta);
+   char *aut = armar("Authorization: Bearer %s", tok ? tok : "");
    const char *cab[] = {"Accept: application/json", "X-Gssv-Client: XboxComBrowser", INFO_DISPOSITIVO, aut, NULL};
    int ok = red_pedir(metodo, url, cuerpo, T_JSON, cab, r);
    free(url);
@@ -907,7 +1045,8 @@ static void gs_fallo(const char *que, const RedRespuesta *r)
 static void borrar_sesiones_viejas(void)
 {
    RedRespuesta r;
-   if (gs_pedir("GET", "/v5/sessions/cloud/active", NULL, &r) == 0 && r.estado == 200 && r.cuerpo) {
+   if (gs_pedir("GET", sCasa ? "/v5/sessions/home/active" : "/v5/sessions/cloud/active", NULL, &r) == 0 &&
+       r.estado == 200 && r.cuerpo) {
       Json *j = json_leer(r.cuerpo);
       Json *lista = (j && j->tipo == JSON_LISTA) ? j : json_campo(j, "results");
       for (int i = 0; i < json_cuantos(lista); i++) {
@@ -967,6 +1106,9 @@ static int renovar_portal(void)
    }
    int ok = xbox_y_portal(acceso);
    free(acceso);
+   if (ok == -2 && sCasa && sGsTokenCasa) {
+      return 0; // la nube no dejo entrar, pero esta partida es con una Xbox propia
+   }
    return ok;
 }
 
@@ -997,7 +1139,13 @@ static Json *intercambio(const char *cuerpo)
    return e;
 }
 
-// Pide la consola en la nube y la espera. 0 = lista (Provisioned), -1 = fallo (en pantalla) o se dejo.
+// La Xbox propia todavia no puede transmitir: AgentCommandError mientras arranca su servicio de streaming (al
+// despertarla, la primera peticion es la que la despierta) y WaitingForServerToRegister mientras ese servicio se
+// registra con Microsoft. Las dos se arreglan pidiendo otra vez (como green-nx: src/switch/stream/engine.cpp).
+static char sNoLista[320];
+
+// Pide la consola (en la nube, o la Xbox propia con sCasa) y la espera. 0 = lista (Provisioned), -1 = fallo (en
+// pantalla) o se dejo, 1 = la Xbox propia todavia no estaba lista (en sNoLista, sin poner en pantalla).
 static int sesion_preparar(char *sp, size_t nsp)
 {
    juego_paso("Cerrando partidas anteriores...");
@@ -1006,17 +1154,21 @@ static int sesion_preparar(char *sp, size_t nsp)
       return -1;
    }
 
-   juego_paso("Pidiendo una consola en la nube...");
+   const char *pidiendo = sCasa ? "Conectando con tu Xbox..." : "Pidiendo una consola en la nube...";
+   const char *rutaPlay = sCasa ? "/v5/sessions/home/play" : "/v5/sessions/cloud/play";
+   juego_paso(pidiendo);
+   // En la nube se pide un juego (titleId); con una Xbox propia, la consola (serverId), y se juega a lo que tenga
+   // abierto. Los demas campos son iguales: useIceConnection en true hace que la Xbox rechace la sesion.
    char *t = comillas(sPedidoTitulo);
    char *cuerpo = armar("{\"clientSessionId\":\"\",\"titleId\":%s,\"systemUpdateGroup\":\"\",\"settings\":{"
                         "\"nanoVersion\":\"V3;WebrtcTransport.dll\",\"enableOptionalDataCollection\":false,"
                         "\"enableTextToSpeech\":false,\"highContrast\":0,\"locale\":\"%s\","
                         "\"useIceConnection\":false,\"timezoneOffsetMinutes\":-360,\"sdkType\":\"web\","
-                        "\"osName\":\"android\"},\"serverId\":\"\",\"fallbackRegionNames\":[]}",
-                        t, idioma_locale());
+                        "\"osName\":\"android\"},\"serverId\":%s,\"fallbackRegionNames\":[]}",
+                        sCasa ? "\"\"" : t, idioma_locale(), sCasa ? t : "\"\"");
    free(t);
    RedRespuesta r;
-   int ok = gs_pedir("POST", "/v5/sessions/cloud/play", cuerpo, &r);
+   int ok = gs_pedir("POST", rutaPlay, cuerpo, &r);
    if (ok == 0 && r.estado == 401 && !dejar()) {
       WHBLogPrint("juego: el token de juego vencio; pidiendo otro");
       red_liberar(&r);
@@ -1024,15 +1176,15 @@ static int sesion_preparar(char *sp, size_t nsp)
          free(cuerpo);
          return -1; // el error de la cuenta ya esta en pantalla
       }
-      juego_paso("Pidiendo una consola en la nube...");
-      ok = gs_pedir("POST", "/v5/sessions/cloud/play", cuerpo, &r);
+      juego_paso(pidiendo);
+      ok = gs_pedir("POST", rutaPlay, cuerpo, &r);
    }
    free(cuerpo);
    Json *j = ok == 0 ? json_leer(r.cuerpo) : NULL;
    const char *ruta = json_texto(j, "sessionPath");
    if (ok != 0 || r.estado < 200 || r.estado >= 300 || !ruta) {
       if (!dejar()) {
-         gs_fallo("Xbox no dio una consola para este juego", &r);
+         gs_fallo(sCasa ? "Tu Xbox no aceptó la conexión" : "Xbox no dio una consola para este juego", &r);
       }
       json_liberar(j);
       red_liberar(&r);
@@ -1082,8 +1234,12 @@ static int sesion_preparar(char *sp, size_t nsp)
          if (!detalle_error(j, d, sizeof(d))) {
             snprintf(d, sizeof(d), T("La sesión quedó en estado %s."), st);
          }
-         juego_fin("Xbox no pudo preparar el juego", d);
          json_liberar(j);
+         if (sCasa && (strstr(d, "AgentCommandError") || strstr(d, "WaitingForServerToRegister"))) {
+            snprintf(sNoLista, sizeof(sNoLista), "%s", d);
+            return 1;
+         }
+         juego_fin(sCasa ? "Tu Xbox no pudo empezar la transmisión" : "Xbox no pudo preparar el juego", d);
          return -1;
       } else if (strcmp(st, "ReadyToConnect") == 0) {
          snprintf(paso, sizeof(paso), "%s", T("Conectando tu cuenta a la consola..."));
@@ -1104,7 +1260,7 @@ static int sesion_preparar(char *sp, size_t nsp)
             free(c2);
             if (ok != 0 || r.estado < 200 || r.estado >= 300) {
                if (!dejar()) {
-                  gs_fallo("La consola en la nube no aceptó la cuenta", &r);
+                  gs_fallo(sCasa ? "Tu Xbox no aceptó la cuenta" : "La consola en la nube no aceptó la cuenta", &r);
                }
                red_liberar(&r);
                json_liberar(j);
@@ -1116,14 +1272,17 @@ static int sesion_preparar(char *sp, size_t nsp)
       } else if (strcmp(st, "WaitingForResources") == 0) {
          snprintf(paso, sizeof(paso), T("Esperando una consola libre... (%u:%02u)"), seg / 60, seg % 60);
       } else if (strcmp(st, "Provisioning") == 0) {
-         snprintf(paso, sizeof(paso), T("Encendiendo la consola en la nube... (%u:%02u)"), seg / 60, seg % 60);
+         snprintf(paso, sizeof(paso),
+                  T(sCasa ? "Preparando tu Xbox... (%u:%02u)" : "Encendiendo la consola en la nube... (%u:%02u)"),
+                  seg / 60, seg % 60);
       } else {
          snprintf(paso, sizeof(paso), T("Preparando el juego (%s)... (%u:%02u)"), st, seg / 60, seg % 60);
       }
       json_liberar(j);
       juego_paso(paso);
       if (seg > 600) {
-         juego_fin("La consola en la nube no estuvo lista", "Se esperaron 10 minutos. Intenta otra vez más tarde.");
+         juego_fin(sCasa ? "Tu Xbox no estuvo lista" : "La consola en la nube no estuvo lista",
+                   "Se esperaron 10 minutos. Intenta otra vez más tarde.");
          return -1;
       }
       esperar_juego(strcmp(st, "WaitingForResources") == 0 ? 1500 : 800);
@@ -1139,6 +1298,14 @@ static int conectar_video(const char *sp)
    if (stream_crear(sdp, sizeof(sdp)) != 0) {
       juego_fin("No se pudo preparar la conexión de video", "No se pudo abrir el puerto UDP de la consola.");
       return -1;
+   }
+   if (sCasa) {
+      // La Xbox propia es mas estricta que la nube: H.264 nivel 3.2 (42e020) en vez de 3.1, como green-nx (que
+      // copia a green-vita). Mismo largo: el resto de la oferta no cambia.
+      char *nivel = strstr(sdp, "profile-level-id=42e01f");
+      if (nivel) {
+         memcpy(nivel + 17, "42e020", 6);
+      }
    }
    char ruta[300];
    snprintf(ruta, sizeof(ruta), "%s/sdp", sp);
@@ -1267,18 +1434,64 @@ static int conectar_video(const char *sp)
    return 0;
 }
 
+// Pide la sesion; con una Xbox propia, varias veces si todavia no esta lista (se esta despertando o registrando,
+// lo que puede pasar de un minuto). 0 = lista, -1 = fallo (en pantalla) o se dejo.
+static int sesion_con_reintentos(char *sp, size_t nsp)
+{
+   const int intentos = sCasa ? 6 : 1;
+   for (int intento = 1;; intento++) {
+      int r = sesion_preparar(sp, nsp);
+      if (r != 1) {
+         return r;
+      }
+      WHBLogPrintf("juego: la Xbox no estaba lista (intento %d de %d): %s", intento, intentos, sNoLista);
+      if (sp[0]) {
+         RedRespuesta d;
+         gs_pedir("DELETE", sp, NULL, &d);
+         red_liberar(&d);
+         sp[0] = 0;
+      }
+      if (intento >= intentos) {
+         char d[480];
+         snprintf(d, sizeof(d), "%s (%s)",
+                  T("Apaga y vuelve a encender las funciones remotas de la Xbox (Configuración > Dispositivos y "
+                    "conexiones > Funciones remotas), o reiníciala, e intenta otra vez."),
+                  sNoLista);
+         juego_fin("Tu Xbox no terminó de prepararse para jugar a distancia", d);
+         return -1;
+      }
+      char paso[96];
+      snprintf(paso, sizeof(paso),
+               T(strstr(sNoLista, "WaitingForServerToRegister") ? "Tu Xbox se está registrando... (intento %d de %d)"
+                                                                 : "Despertando tu Xbox... (intento %d de %d)"),
+               intento + 1, intentos);
+      juego_paso(paso);
+      if (esperar_juego(5000)) {
+         return -1;
+      }
+   }
+}
+
 static void jugar(void)
 {
    sEnJuego = 1;
+   sCasa = sPedidoCasa;
    char sp[256] = "";
    int fallo = 0;
-   WHBLogPrintf("juego: %s (titleId %s)", sPedidoNombre, sPedidoTitulo);
-   if (!sGsToken || !sBase[0]) {
+   WHBLogPrintf("juego: %s (%s %s)", sPedidoNombre, sCasa ? "consola" : "titleId", sPedidoTitulo);
+   if (!sCasa && (!sGsToken || !sBase[0])) {
       juego_fin("No hay sesión de Xbox", "Presiona A para volver y actualiza la lista en Opciones (+).");
       sEnJuego = 0;
       return;
    }
-   if (sesion_preparar(sp, sizeof(sp)) != 0 || conectar_video(sp) != 0) {
+   if (sCasa && (!sGsTokenCasa || !sBaseCasa[0])) {
+      juego_fin("No se pudo entrar al juego a distancia",
+                "Revisa que la Xbox esté encendida o en reposo, con las funciones remotas activadas, y actualiza la "
+                "lista en Opciones (+).");
+      sEnJuego = 0;
+      return;
+   }
+   if (sesion_con_reintentos(sp, sizeof(sp)) != 0 || conectar_video(sp) != 0) {
       fallo = !dejar();
    } else {
       juego_paso("Conectando el video...");
@@ -1323,6 +1536,7 @@ static void jugar(void)
    if (!fallo) {
       juego_estado(XC_LISTO); // la cerro el usuario
    }
+   sCasa = 0;
    sDejar = 0;
    sEnJuego = 0;
 }
@@ -1342,7 +1556,9 @@ static int hilo(int argc, void *argv)
          WHBLogPrint("xcloud: cerrando sesion");
          sesion_borrar();
          free(sGsToken);
-         sGsToken = NULL;
+         free(sGsTokenCasa);
+         sGsToken = sGsTokenCasa = NULL;
+         sBaseCasa[0] = 0;
          conectar();
       } else {
          OSSleepTicks(OSMillisecondsToTicks(50));
@@ -1392,11 +1608,35 @@ void xc_jugar(int indice)
    snprintf(sPedidoTitulo, sizeof(sPedidoTitulo), "%s", sInfo.juegos[indice].titleId);
    snprintf(sPedidoNombre, sizeof(sPedidoNombre), "%s", sInfo.juegos[indice].nombre);
    snprintf(sInfo.juego, sizeof(sInfo.juego), "%s", sInfo.juegos[indice].nombre);
+   sInfo.casa = 0;
    sInfo.estado = XC_PREPARANDO;
    snprintf(sInfo.paso, sizeof(sInfo.paso), "%s", T("Preparando..."));
    sInfo.error[0] = sInfo.detalle[0] = 0;
    sInfo.version++;
    OSUnlockMutex(&sMutex);
+   sPedidoCasa = 0;
+   sDejar = 0;
+   sPedido = PEDIDO_JUGAR;
+}
+
+void xc_jugar_consola(int indice)
+{
+   OSLockMutex(&sMutex);
+   if (sInfo.estado != XC_LISTO || indice < 0 || indice >= sInfo.numConsolas) {
+      OSUnlockMutex(&sMutex);
+      return;
+   }
+   const XcConsola *c = &sInfo.consolas[indice];
+   snprintf(sPedidoTitulo, sizeof(sPedidoTitulo), "%s", c->serverId);
+   snprintf(sPedidoNombre, sizeof(sPedidoNombre), "%s", c->nombre[0] ? c->nombre : T("Tu Xbox"));
+   snprintf(sInfo.juego, sizeof(sInfo.juego), "%s", sPedidoNombre);
+   sInfo.casa = 1;
+   sInfo.estado = XC_PREPARANDO;
+   snprintf(sInfo.paso, sizeof(sInfo.paso), "%s", T("Preparando..."));
+   sInfo.error[0] = sInfo.detalle[0] = 0;
+   sInfo.version++;
+   OSUnlockMutex(&sMutex);
+   sPedidoCasa = 1;
    sDejar = 0;
    sPedido = PEDIDO_JUGAR;
 }
@@ -1440,6 +1680,7 @@ int xc_terminar(void)
    sPila = NULL;
    free(sRefresh);
    free(sGsToken);
-   sRefresh = sGsToken = NULL;
+   free(sGsTokenCasa);
+   sRefresh = sGsToken = sGsTokenCasa = NULL;
    return 0;
 }

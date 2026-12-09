@@ -128,6 +128,39 @@ static const struct
     {"Try another region in + Options (or Automatic).", "Tente outra região em + Opções (ou Automática).",
      "Essaie une autre région dans + Options (ou Automatique)."}},
 
+   // ---- main.c: consolas (juego a distancia)
+   {"Tus consolas (%d)", {"Your consoles (%d)", "Seus consoles (%d)", "Tes consoles (%d)"}},
+   {"L / R: juegos en la nube", {"L / R: cloud games", "L / R: jogos na nuvem", "L / R : jeux dans le cloud"}},
+   {"A: jugar a distancia", {"A: remote play", "A: jogar remotamente", "A : jouer à distance"}},
+   {"A: jugar     +: opciones", {"A: play     +: options", "A: jogar     +: opções", "A : jouer     + : options"}},
+   {"A: jugar     Y: buscar     L / R: tus consolas     +: opciones",
+    {"A: play     Y: search     L / R: your consoles     +: options",
+     "A: jogar     Y: buscar     L / R: seus consoles     +: opções",
+     "A : jouer     Y : rechercher     L / R : tes consoles     + : options"}},
+   {"Xbox Cloud Gaming no dejó entrar a esta cuenta, pero puedes jugar a distancia con tu Xbox: presiona L o R.",
+    {"Xbox Cloud Gaming did not let this account in, but you can remote play from your Xbox: press L or R.",
+     "O Xbox Cloud Gaming não deixou esta conta entrar, mas você pode jogar remotamente com seu Xbox: pressione L ou "
+     "R.",
+     "Xbox Cloud Gaming n'a pas laissé entrer ce compte, mais tu peux jouer à distance avec ta Xbox : appuie sur L ou "
+     "R."}},
+   {"Encendida", {"On", "Ligado", "Allumée"}},
+   {"En reposo (se enciende sola)",
+    {"Asleep (it wakes up on its own)", "Em repouso (liga sozinho)", "En veille (s'allume toute seule)"}},
+   {"Apagada", {"Off", "Desligado", "Éteinte"}},
+   {"Sin estado", {"Unknown state", "Estado desconhecido", "État inconnu"}},
+   {"Juega en la Wii U a lo que tengas abierto en tu Xbox. La Xbox tiene que estar encendida o en reposo, con las "
+    "funciones remotas activadas (Configuración > Dispositivos y conexiones > Funciones remotas).",
+    {"Play on the Wii U whatever is open on your Xbox. The Xbox has to be on or asleep, with remote features turned "
+     "on (Settings > Devices & connections > Remote features).",
+     "Jogue no Wii U o que estiver aberto no seu Xbox. O Xbox precisa estar ligado ou em repouso, com os recursos "
+     "remotos ativados (Configurações > Dispositivos e conexões > Recursos remotos).",
+     "Joue sur la Wii U à ce qui est ouvert sur ta Xbox. La Xbox doit être allumée ou en veille, avec les "
+     "fonctionnalités à distance activées (Paramètres > Appareils et connexions > Fonctionnalités à distance)."}},
+   {"Si tu Xbox estaba en reposo, puede tardar un minuto en despertar.",
+    {"If your Xbox was asleep, it can take a minute to wake up.",
+     "Se o seu Xbox estava em repouso, pode levar um minuto para acordar.",
+     "Si ta Xbox était en veille, elle peut mettre une minute à se réveiller."}},
+
    // ---- xcloud.c
    {"Sin respuesta del servidor: %s",
     {"No answer from the server: %s", "Sem resposta do servidor: %s", "Pas de réponse du serveur : %s"}},
@@ -307,6 +340,46 @@ static const struct
     {"Could not connect the video", "Não foi possível conectar o vídeo", "Impossible de connecter la vidéo"}},
    {"Cerrando la partida...", {"Closing the game session...", "Encerrando a partida...", "Fermeture de la partie..."}},
    {"Preparando...", {"Preparing...", "Preparando...", "Préparation..."}},
+   // juego a distancia (una Xbox propia)
+   {"Tu Xbox", {"Your Xbox", "Seu Xbox", "Ta Xbox"}},
+   {"Buscando tus consolas...", {"Looking for your consoles...", "Procurando seus consoles...", "Recherche de tes consoles..."}},
+   {"Conectando con tu Xbox...", {"Connecting to your Xbox...", "Conectando ao seu Xbox...", "Connexion à ta Xbox..."}},
+   {"Tu Xbox no aceptó la conexión",
+    {"Your Xbox did not accept the connection", "Seu Xbox não aceitou a conexão", "Ta Xbox n'a pas accepté la connexion"}},
+   {"Tu Xbox no pudo empezar la transmisión",
+    {"Your Xbox could not start streaming", "Seu Xbox não conseguiu iniciar a transmissão",
+     "Ta Xbox n'a pas pu démarrer la diffusion"}},
+   {"Tu Xbox no aceptó la cuenta",
+    {"Your Xbox did not accept the account", "Seu Xbox não aceitou a conta", "Ta Xbox n'a pas accepté le compte"}},
+   {"Preparando tu Xbox... (%u:%02u)",
+    {"Getting your Xbox ready... (%u:%02u)", "Preparando seu Xbox... (%u:%02u)", "Préparation de ta Xbox... (%u:%02u)"}},
+   {"Tu Xbox no estuvo lista", {"Your Xbox was not ready", "Seu Xbox não ficou pronto", "Ta Xbox n'était pas prête"}},
+   {"Despertando tu Xbox... (intento %d de %d)",
+    {"Waking up your Xbox... (try %d of %d)", "Acordando seu Xbox... (tentativa %d de %d)",
+     "Réveil de ta Xbox... (essai %d sur %d)"}},
+   {"Tu Xbox se está registrando... (intento %d de %d)",
+    {"Your Xbox is still registering... (try %d of %d)", "Seu Xbox está se registrando... (tentativa %d de %d)",
+     "Ta Xbox est en cours d'enregistrement... (essai %d sur %d)"}},
+   {"Tu Xbox no terminó de prepararse para jugar a distancia",
+    {"Your Xbox never got ready for remote play", "Seu Xbox não terminou de se preparar para jogar remotamente",
+     "Ta Xbox ne s'est pas préparée pour le jeu à distance"}},
+   {"Apaga y vuelve a encender las funciones remotas de la Xbox (Configuración > Dispositivos y conexiones > "
+    "Funciones remotas), o reiníciala, e intenta otra vez.",
+    {"Turn the Xbox's remote features off and on again (Settings > Devices & connections > Remote features), or "
+     "restart it, and try again.",
+     "Desative e ative de novo os recursos remotos do Xbox (Configurações > Dispositivos e conexões > Recursos "
+     "remotos), ou reinicie-o, e tente de novo.",
+     "Désactive puis réactive les fonctionnalités à distance de la Xbox (Paramètres > Appareils et connexions > "
+     "Fonctionnalités à distance), ou redémarre-la, et réessaie."}},
+   {"No se pudo entrar al juego a distancia",
+    {"Could not start remote play", "Não foi possível entrar no jogo remoto", "Impossible de lancer le jeu à distance"}},
+   {"Revisa que la Xbox esté encendida o en reposo, con las funciones remotas activadas, y actualiza la lista en "
+    "Opciones (+).",
+    {"Check that the Xbox is on or asleep, with remote features turned on, and refresh the list in Options (+).",
+     "Verifique se o Xbox está ligado ou em repouso, com os recursos remotos ativados, e atualize a lista em "
+     "Opções (+).",
+     "Vérifie que la Xbox est allumée ou en veille, avec les fonctionnalités à distance activées, et actualise la "
+     "liste dans Options (+)."}},
 
    // ---- stream.c
    {"Xbox cerró la sesión (%s)",

@@ -17,6 +17,7 @@ typedef enum
 } XcEstado;
 
 #define XC_MAX_JUEGOS 200
+#define XC_MAX_CONSOLAS 4
 
 typedef struct
 {
@@ -25,6 +26,15 @@ typedef struct
    char nombre[96];
    char imagen[200]; // caratula en el catalogo de Microsoft ("//store-images.s-microsoft.com/..."; "" si no hay)
 } XcJuego;
+
+// Una Xbox de la cuenta con las funciones remotas activadas (juego a distancia, la oferta "xhome").
+typedef struct
+{
+   char serverId[48];
+   char nombre[64];  // el que se le puso en la consola ("" si no tiene)
+   char tipo[32];    // "XboxSeriesX", "XboxOne"...
+   char estado[24];  // "On", "ConnectedStandby", "Off"...
+} XcConsola;
 
 typedef struct
 {
@@ -36,11 +46,16 @@ typedef struct
    uint64_t venceMs;     // XC_CODIGO: cuando vence (mismo reloj que xc_ahora_ms)
    char error[128];      // XC_ERROR: que fallo
    char detalle[320];    // XC_ERROR: detalle tecnico
-   char juego[96];       // XC_PREPARANDO / XC_JUGANDO / XC_FIN_JUEGO: el nombre del juego
+   char juego[96];       // XC_PREPARANDO / XC_JUGANDO / XC_FIN_JUEGO: el nombre del juego (o de la consola)
+   int casa;             // XC_PREPARANDO / XC_JUGANDO / XC_FIN_JUEGO: 1 si es una Xbox propia y no la nube
    char gamertag[48];
    char region[48];
+   char nube[480];       // XC_LISTO: por que no hay juegos en la nube, si el portal no dejo entrar ("" = si entro).
+                         // Pasa cuando la cuenta solo puede jugar a distancia con su Xbox.
    int numJuegos;
    XcJuego juegos[XC_MAX_JUEGOS];
+   int numConsolas;
+   XcConsola consolas[XC_MAX_CONSOLAS];
 } XcInfo;
 
 // Crea el hilo de red. Llamar despues de red_iniciar().
@@ -54,6 +69,8 @@ void xc_cerrar_sesion(void);
 void xc_info(XcInfo *info);
 // Empieza a jugar el juego 'indice' de la lista (XC_LISTO -> XC_PREPARANDO -> XC_JUGANDO).
 void xc_jugar(int indice);
+// Igual, pero con la Xbox 'indice' de la lista de consolas: se juega a lo que tenga abierto (juego a distancia).
+void xc_jugar_consola(int indice);
 // Deja de jugar (o cancela mientras se prepara): cierra la sesion en la nube y vuelve a XC_LISTO.
 void xc_dejar(void);
 // En XC_FIN_JUEGO: volver a la lista.
